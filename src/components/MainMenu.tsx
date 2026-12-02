@@ -24,6 +24,7 @@ import {
   Music,
   ShieldAlert,
   ShieldCheck,
+  ArrowUpRight,
 } from 'lucide-react';
 import { sound } from '../game/audio';
 import { getShipConfig } from '../game/ships';
@@ -550,43 +551,106 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           </div>
         )}
 
-        {/* More Like This — cross-site navigation */}
-        <div className="w-full mt-1 rounded-2xl border border-cyan-500/25 bg-[#050b14]/85 p-2.5 backdrop-blur-md shadow-[0_0_22px_rgba(0,240,255,0.10)]">
-          <div className="flex items-center justify-between px-1.5 mb-2">
-            <span className="text-[10px] font-mono font-bold tracking-[0.22em] text-cyan-300 uppercase">
-              MORE LIKE THIS
-            </span>
-            <span className="text-[9px] font-mono tracking-wider text-slate-500 uppercase">
-              ADITYA // GAME NETWORK
+        {/* More Like This — Cross-Title Studio Showcase */}
+        <section
+          aria-label="More games from Aditya Studio"
+          className="w-full pt-3 mt-1.5 border-t border-white/10"
+        >
+          <div className="flex items-baseline justify-between px-1 mb-2.5">
+            <h2 className="text-[11px] font-ui font-bold tracking-[0.16em] text-slate-200 uppercase">
+              More Like This
+            </h2>
+            <span className="text-[10px] font-sans text-slate-400 tracking-wide">
+              Aditya Studio <span aria-hidden="true" className="mx-1 text-slate-600">·</span> 2 Worlds
             </span>
           </div>
 
-          <a
-            href="https://playduochess.ai.studio"
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={() => sound.playMenuClick()}
-            className="group flex w-full items-center justify-between gap-3 rounded-xl border border-amber-400/35 bg-gradient-to-r from-[#17100a]/95 via-[#0d1119]/95 to-[#07191a]/95 px-3.5 py-3 text-left transition-all hover:border-amber-300/80 hover:shadow-[0_0_20px_rgba(245,158,11,0.18)] active:scale-[0.99]"
-            aria-label="Open Play Duo Chess"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-amber-300/40 bg-amber-400/10 text-xl shadow-[0_0_10px_rgba(245,158,11,0.12)]" aria-hidden="true">
-                ♟
-              </span>
-              <div className="min-w-0">
-                <div className="text-[11px] font-ui font-black tracking-[0.12em] text-amber-200 uppercase">
-                  PLAY DUO CHESS
+          <div className="flex flex-col gap-2">
+            {/* Play Duo Chess */}
+            <a
+              href="https://playduochess.ai.studio"
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => sound.playMenuClick()}
+              className="group relative overflow-hidden flex w-full items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#070e1b]/90 p-2.5 text-left backdrop-blur-md transition-[transform,border-color,background-color,box-shadow] duration-150 hover:border-amber-400/50 hover:bg-[#0b1322]/95 hover:shadow-[0_8px_24px_-6px_rgba(245,158,11,0.22)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 active:scale-[0.99]"
+              aria-label="Play Duo Chess — Strategy & AI Chess"
+            >
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-4 top-0 h-px bg-gradient-to-r from-transparent via-amber-400/45 to-transparent opacity-60 transition-opacity duration-150 group-hover:opacity-100"
+              />
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-amber-400/25 bg-gradient-to-br from-amber-500/15 to-amber-900/10 text-amber-300 transition-transform duration-150 group-hover:scale-105"
+                  aria-hidden="true"
+                >
+                  <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M5 20h14" />
+                    <path d="M6.5 16.5h11l-1-6.5-4.5-4-4.5 4-1 6.5Z" />
+                    <path d="M12 6V3" />
+                    <path d="M10.5 4.5h3" />
+                    <circle cx="12" cy="12" r="1.25" fill="currentColor" stroke="none" />
+                  </svg>
                 </div>
-                <div className="truncate text-[9px] font-mono tracking-wider text-slate-400 uppercase mt-0.5">
-                  Open previous website // playduochess.ai.studio
+                <div className="min-w-0">
+                  <div className="text-xs font-ui font-bold tracking-wide text-slate-100 group-hover:text-amber-200 transition-colors truncate">
+                    Play Duo Chess
+                  </div>
+                  <div className="flex items-center gap-1.5 text-[10px] font-sans text-slate-400 truncate mt-0.5">
+                    <span className="text-amber-300/90 font-medium shrink-0">Strategy &amp; AI</span>
+                    <span aria-hidden="true" className="text-slate-600">·</span>
+                    <span className="font-mono text-[9.5px] text-slate-400 truncate">playduochess.ai.studio</span>
+                  </div>
                 </div>
               </div>
-            </div>
-            <span className="shrink-0 text-cyan-300 text-lg transition-transform group-hover:translate-x-1" aria-hidden="true">
-              →
-            </span>
-          </a>
-        </div>
+              <span
+                aria-hidden="true"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 transition-all duration-150 group-hover:bg-amber-400/10 group-hover:text-amber-300"
+              >
+                <ArrowUpRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+              </span>
+            </a>
+
+            {/* Last Sanctuary: Ultimate Survival World */}
+            <a
+              href="https://last-sanctuary-ultimate-survival-world.ai.studio"
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => sound.playMenuClick()}
+              className="group relative overflow-hidden flex w-full items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#070e1b]/90 p-2.5 text-left backdrop-blur-md transition-[transform,border-color,background-color,box-shadow] duration-150 hover:border-emerald-400/50 hover:bg-[#091520]/95 hover:shadow-[0_8px_24px_-6px_rgba(16,185,129,0.22)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 active:scale-[0.99]"
+              aria-label="Last Sanctuary: Ultimate Survival World — Open-World Survival"
+            >
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-4 top-0 h-px bg-gradient-to-r from-transparent via-emerald-400/45 to-transparent opacity-60 transition-opacity duration-150 group-hover:opacity-100"
+              />
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-emerald-400/25 bg-gradient-to-br from-emerald-500/15 to-teal-900/10 text-emerald-300 transition-transform duration-150 group-hover:scale-105"
+                  aria-hidden="true"
+                >
+                  <ShieldCheck className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-ui font-bold tracking-wide text-slate-100 group-hover:text-emerald-200 transition-colors truncate">
+                    Last Sanctuary: Ultimate Survival World
+                  </div>
+                  <div className="flex items-center gap-1.5 text-[10px] font-sans text-slate-400 truncate mt-0.5">
+                    <span className="text-emerald-300/90 font-medium shrink-0">Survival World</span>
+                    <span aria-hidden="true" className="text-slate-600">·</span>
+                    <span className="font-mono text-[9.5px] text-slate-400 truncate">last-sanctuary-ultimate-survival-world.ai.studio</span>
+                  </div>
+                </div>
+              </div>
+              <span
+                aria-hidden="true"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 transition-all duration-150 group-hover:bg-emerald-400/10 group-hover:text-emerald-300"
+              >
+                <ArrowUpRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+              </span>
+            </a>
+          </div>
+        </section>
       </div>
 
       {/* Bottom Bar: Sync, Control Guidelines & Studio Signature */}
