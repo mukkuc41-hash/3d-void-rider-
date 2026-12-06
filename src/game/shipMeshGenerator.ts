@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { getShipDefinition, ShipDefinition } from './shipCatalog';
 import { createDecalTexture } from './ships';
 import { ShipDecalType, CockpitSkin, ThrusterFlameColor } from '../types';
+import { proceduralPBR } from './rendering/ProceduralPBRTextures';
 
 // Seeded pseudorandom generator
 function mulberry32(a: number) {
@@ -67,27 +68,40 @@ export function createProceduralShipMesh(
   const shipGroup = new THREE.Group();
   shipGroup.name = `ship_${shipId}`;
 
-  // Materials
-  const hullMaterial = new THREE.MeshStandardMaterial({
+  const hullTex = proceduralPBR.getHullArmorTextures(2, 2);
+
+  // Materials (Anisotropic Aerospace Titanium + Clearcoat for Mythic/Legendary frames)
+  const hullMaterial = new THREE.MeshPhysicalMaterial({
     color: darkHullCol,
-    roughness: def.rarity === 'MYTHIC' ? 0.15 : 0.35,
-    metalness: def.rarity === 'MYTHIC' ? 0.95 : 0.8,
+    roughness: def.rarity === 'MYTHIC' ? 0.22 : 0.36,
+    metalness: def.rarity === 'MYTHIC' ? 0.94 : 0.85,
+    normalMap: hullTex.normalMap,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughnessMap: hullTex.roughnessMap,
+    metalnessMap: hullTex.metalnessMap,
+    clearcoat: def.rarity === 'MYTHIC' || def.rarity === 'LEGENDARY' ? 0.72 : 0.35,
+    clearcoatRoughness: 0.14,
+    envMapIntensity: 1.35,
   });
 
   const neonPrimaryMaterial = new THREE.MeshStandardMaterial({
     color: primaryCol,
     emissive: primaryCol,
     emissiveIntensity: emissiveFactor * glowMult,
-    roughness: 0.2,
-    metalness: 0.6,
+    roughness: 0.22,
+    metalness: 0.65,
+    normalMap: hullTex.normalMap,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    envMapIntensity: 1.25,
   });
 
   const neonSecondaryMaterial = new THREE.MeshStandardMaterial({
     color: secondaryCol,
     emissive: secondaryCol,
     emissiveIntensity: emissiveFactor * 1.1 * glowMult,
-    roughness: 0.2,
-    metalness: 0.5,
+    roughness: 0.22,
+    metalness: 0.55,
+    envMapIntensity: 1.2,
   });
 
   const accentMaterial = new THREE.MeshStandardMaterial({
@@ -95,18 +109,24 @@ export function createProceduralShipMesh(
     emissive: accentCol,
     emissiveIntensity: emissiveFactor * 1.2 * glowMult,
     roughness: 0.2,
-    metalness: 0.7,
+    metalness: 0.75,
+    envMapIntensity: 1.25,
   });
 
   const cockpitMaterial = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color('#1e293b'),
-    transmission: 0.75,
-    opacity: 0.92,
+    color: new THREE.Color('#0f172a'),
+    opacity: 0.86,
     transparent: true,
-    roughness: 0.08,
-    metalness: 0.25,
+    roughness: 0.06,
+    metalness: 0.22,
+    ior: 1.54,
+    reflectivity: 0.95,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
     emissive: energyCol,
-    emissiveIntensity: 0.35 * glowMult,
+    emissiveIntensity: 0.32 * glowMult,
+    envMapIntensity: 1.55,
+    depthWrite: false,
   });
 
   const thrusterGlowMaterial = new THREE.MeshBasicMaterial({

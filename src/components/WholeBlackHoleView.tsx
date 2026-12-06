@@ -91,6 +91,45 @@ export const WholeBlackHoleView: React.FC<WholeBlackHoleViewProps> = ({
     let animId: number;
     let time = 0;
 
+    // Pre-baked 64x64 radial glow sprites (zero per-frame shadowBlur / gradient allocations)
+    const createGlowSprite = (innerRgba: string, midRgba: string, outerRgba: string): HTMLCanvasElement => {
+      const sp = document.createElement('canvas');
+      sp.width = 64;
+      sp.height = 64;
+      const sctx = sp.getContext('2d');
+      if (sctx) {
+        const g = sctx.createRadialGradient(32, 32, 1, 32, 32, 32);
+        g.addColorStop(0, innerRgba);
+        g.addColorStop(0.32, midRgba);
+        g.addColorStop(0.7, outerRgba);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        sctx.fillStyle = g;
+        sctx.fillRect(0, 0, 64, 64);
+      }
+      return sp;
+    };
+
+    const goldGlowSprite = createGlowSprite(
+      'rgba(255, 252, 210, 1.0)',
+      'rgba(255, 215, 50, 0.85)',
+      'rgba(245, 158, 11, 0.25)'
+    );
+    const orangeGlowSprite = createGlowSprite(
+      'rgba(255, 230, 170, 0.95)',
+      'rgba(249, 115, 22, 0.78)',
+      'rgba(220, 38, 38, 0.22)'
+    );
+    const rubyGlowSprite = createGlowSprite(
+      'rgba(255, 160, 120, 0.9)',
+      'rgba(220, 38, 38, 0.72)',
+      'rgba(127, 29, 29, 0.18)'
+    );
+    const cyanGlowSprite = createGlowSprite(
+      'rgba(224, 242, 254, 0.95)',
+      'rgba(56, 189, 248, 0.78)',
+      'rgba(2, 132, 199, 0.2)'
+    );
+
     // Accretion disk particles — Sagittarius A* Red & Yellow Thermal Spectrum
     const particleCount = 280;
     const diskParticles = Array.from({ length: particleCount }, () => {
@@ -98,17 +137,10 @@ export const WholeBlackHoleView: React.FC<WholeBlackHoleViewProps> = ({
       const angle = Math.random() * Math.PI * 2;
       const speed = (180 / Math.pow(radius, 0.7)) * 0.012;
       const size = 1.2 + Math.random() * 2.6;
-      // Sgr A* distribution: inner radius -> golden yellow (hue 44-54), outer radius -> deep ruby red (hue 0-12), mid -> fiery orange (hue 22-34)
       const normR = Math.max(0, Math.min(1, (radius - 55) / 165));
-      let hue: number;
-      if (normR < 0.28) {
-        hue = 44 + Math.random() * 10; // Radiant Sgr A* golden-yellow
-      } else if (normR < 0.65) {
-        hue = 22 + Math.random() * 14; // Warm fiery orange
-      } else {
-        hue = Math.random() * 12; // Deep crimson / ruby red
-      }
-      return { radius, angle, speed, size, hue, opacity: 0.45 + Math.random() * 0.55 };
+      const sprite =
+        normR < 0.28 ? goldGlowSprite : normR < 0.65 ? orangeGlowSprite : rubyGlowSprite;
+      return { radius, angle, speed, size, sprite, opacity: 0.45 + Math.random() * 0.55 };
     });
 
     // Spaghettified Stream Particles for Element 1 & 2
@@ -181,30 +213,34 @@ export const WholeBlackHoleView: React.FC<WholeBlackHoleViewProps> = ({
       ctx.fill();
       ctx.restore();
 
-      // 3. Gravitational Lensing Arc (Sagittarius A* Golden-Yellow & Fiery Red)
+      // 3. Gravitational Lensing Arc (Multi-pass additive bloom without Canvas2D shadowBlur bottleneck)
       const lensRadius = 82 * scale;
       ctx.save();
       ctx.translate(cx, cy);
+      ctx.globalCompositeOperation = 'lighter';
       ctx.beginPath();
       ctx.arc(0, -6 * scale, lensRadius, Math.PI * 0.95, Math.PI * 2.05);
       const lensGrad = ctx.createLinearGradient(-lensRadius, 0, lensRadius, 0);
-      lensGrad.addColorStop(0, 'rgba(220, 38, 38, 0.75)'); // Ruby red
-      lensGrad.addColorStop(0.4, 'rgba(255, 215, 0, 0.95)'); // Sgr A* bright yellow
-      lensGrad.addColorStop(0.7, 'rgba(249, 115, 22, 0.85)'); // Amber orange
-      lensGrad.addColorStop(1, 'rgba(185, 28, 28, 0.65)'); // Crimson
+      lensGrad.addColorStop(0, 'rgba(220, 38, 38, 0.75)');
+      lensGrad.addColorStop(0.4, 'rgba(255, 215, 0, 0.95)');
+      lensGrad.addColorStop(0.7, 'rgba(249, 115, 22, 0.85)');
+      lensGrad.addColorStop(1, 'rgba(185, 28, 28, 0.65)');
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.24)';
+      ctx.lineWidth = 26 * scale;
+      ctx.stroke();
       ctx.strokeStyle = lensGrad;
-      ctx.lineWidth = 14 * scale;
-      ctx.shadowColor = '#fbbf24';
-      ctx.shadowBlur = 18 * scale;
+      ctx.lineWidth = 12 * scale;
       ctx.stroke();
       ctx.restore();
 
-      // 4. Rear Half of Accretion Disk
+      // 4. Rear Half of Accretion Disk (Fast Sprite Blitting)
       const diskAspect = Math.max(0.15, Math.sin(pitchAngle));
       ctx.save();
       ctx.translate(cx, cy);
+      ctx.globalCompositeOperation = 'lighter';
 
-      diskParticles.forEach(p => {
+      for (let i = 0; i < diskParticles.length; i++) {
+        const p = diskParticles[i];
         p.angle += p.speed;
         const currentAngle = p.angle + orbitAngle;
         const px = Math.cos(currentAngle) * p.radius * scale;
@@ -212,12 +248,17 @@ export const WholeBlackHoleView: React.FC<WholeBlackHoleViewProps> = ({
 
         if (py < 0) {
           const doppler = Math.sin(currentAngle) * 0.4 + 0.6;
-          ctx.beginPath();
-          ctx.arc(px, py, p.size * scale, 0, Math.PI * 2);
-          ctx.fillStyle = `hsla(${p.hue}, 100%, ${50 + doppler * 30}%, ${p.opacity * doppler})`;
-          ctx.fill();
+          const spriteSize = p.size * scale * 5.2;
+          ctx.globalAlpha = Math.min(1, p.opacity * doppler);
+          ctx.drawImage(
+            p.sprite,
+            px - spriteSize * 0.5,
+            py - spriteSize * 0.5,
+            spriteSize,
+            spriteSize
+          );
         }
-      });
+      }
       ctx.restore();
 
       // 5. The Event Horizon (The Absolute Singularity Sphere)
@@ -225,73 +266,80 @@ export const WholeBlackHoleView: React.FC<WholeBlackHoleViewProps> = ({
       ctx.save();
       ctx.translate(cx, cy);
 
-      // Photon Sphere (Intense luminous golden ring)
+      // Photon Sphere (Outer soft halo + intense golden ring)
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
       ctx.beginPath();
       ctx.arc(0, 0, eventHorizonRadius + 3.5 * scale, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(254, 240, 138, 0.28)';
+      ctx.lineWidth = 11 * scale;
+      ctx.stroke();
       ctx.strokeStyle = 'rgba(255, 225, 65, 0.98)';
-      ctx.lineWidth = 3.5 * scale;
-      ctx.shadowColor = '#fef08a';
-      ctx.shadowBlur = 14 * scale;
+      ctx.lineWidth = 3.2 * scale;
       ctx.stroke();
 
-      // Sagittarius A* Signature: 3 Bright Luminous Emission Knots (EHT observed relativistic lobes)
+      // Sagittarius A* Signature: 3 Bright Luminous Emission Knots (pre-baked sprite)
+      const knotDrawSize = 38 * scale;
       for (let k = 0; k < 3; k++) {
         const knotAngle = k * ((Math.PI * 2) / 3) + time * 0.45 + orbitAngle * 0.4;
         const kx = Math.cos(knotAngle) * (eventHorizonRadius + 3.5 * scale);
         const ky = Math.sin(knotAngle) * (eventHorizonRadius + 3.5 * scale) * diskAspect;
-
-        const knotGrad = ctx.createRadialGradient(kx, ky, 1 * scale, kx, ky, 18 * scale);
-        knotGrad.addColorStop(0, 'rgba(255, 248, 180, 0.98)'); // Intense yellow core
-        knotGrad.addColorStop(0.35, 'rgba(255, 195, 20, 0.82)'); // Radiant gold
-        knotGrad.addColorStop(0.7, 'rgba(235, 60, 10, 0.42)'); // Fiery red-orange
-        knotGrad.addColorStop(1, 'rgba(200, 10, 0, 0)');
-
-        ctx.beginPath();
-        ctx.arc(kx, ky, 18 * scale, 0, Math.PI * 2);
-        ctx.fillStyle = knotGrad;
-        ctx.fill();
+        ctx.globalAlpha = 0.92;
+        ctx.drawImage(
+          goldGlowSprite,
+          kx - knotDrawSize * 0.5,
+          ky - knotDrawSize * 0.5,
+          knotDrawSize,
+          knotDrawSize
+        );
       }
+      ctx.restore();
 
       // True Black Event Horizon
       ctx.beginPath();
       ctx.arc(0, 0, eventHorizonRadius, 0, Math.PI * 2);
       ctx.fillStyle = '#000000';
-      ctx.shadowBlur = 0;
       ctx.fill();
       ctx.restore();
 
       // 6. Front Half of Accretion Disk (Sagittarius A* Radiant Yellow to Fiery Crimson)
       ctx.save();
       ctx.translate(cx, cy);
+      ctx.globalCompositeOperation = 'lighter';
 
       ctx.beginPath();
       ctx.ellipse(0, 0, 130 * scale, 130 * scale * diskAspect, 0, 0, Math.PI * 2);
       const ringGlow = ctx.createLinearGradient(-130 * scale, 0, 130 * scale, 0);
-      ringGlow.addColorStop(0, 'rgba(185, 28, 28, 0.65)'); // Deep crimson
-      ringGlow.addColorStop(0.25, 'rgba(234, 88, 12, 0.85)'); // Fiery orange
-      ringGlow.addColorStop(0.65, 'rgba(255, 215, 0, 0.95)'); // Sgr A* golden-yellow
-      ringGlow.addColorStop(1, 'rgba(251, 146, 60, 0.6)'); // Amber
+      ringGlow.addColorStop(0, 'rgba(185, 28, 28, 0.58)');
+      ringGlow.addColorStop(0.25, 'rgba(234, 88, 12, 0.78)');
+      ringGlow.addColorStop(0.65, 'rgba(255, 215, 0, 0.9)');
+      ringGlow.addColorStop(1, 'rgba(251, 146, 60, 0.55)');
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.18)';
+      ctx.lineWidth = 40 * scale;
+      ctx.stroke();
       ctx.strokeStyle = ringGlow;
-      ctx.lineWidth = 26 * scale;
-      ctx.shadowColor = '#f59e0b';
-      ctx.shadowBlur = 24 * scale;
+      ctx.lineWidth = 22 * scale;
       ctx.stroke();
 
-      diskParticles.forEach(p => {
+      for (let i = 0; i < diskParticles.length; i++) {
+        const p = diskParticles[i];
         const currentAngle = p.angle + orbitAngle;
         const px = Math.cos(currentAngle) * p.radius * scale;
         const py = Math.sin(currentAngle) * p.radius * scale * diskAspect;
 
         if (py >= 0) {
           const doppler = Math.sin(currentAngle) * 0.4 + 0.6;
-          ctx.beginPath();
-          ctx.arc(px, py, p.size * scale * 1.2, 0, Math.PI * 2);
-          ctx.fillStyle = `hsla(${p.hue}, 100%, ${55 + doppler * 30}%, ${p.opacity * doppler})`;
-          ctx.shadowColor = '#f59e0b';
-          ctx.shadowBlur = 4 * scale;
-          ctx.fill();
+          const spriteSize = p.size * scale * 6.0;
+          ctx.globalAlpha = Math.min(1, p.opacity * doppler);
+          ctx.drawImage(
+            p.sprite,
+            px - spriteSize * 0.5,
+            py - spriteSize * 0.5,
+            spriteSize,
+            spriteSize
+          );
         }
-      });
+      }
       ctx.restore();
 
       // 7. Active 2-ELEMENT SIMULATION (Keplerian Orbit, Mutual Revolution, Collision & Spaghettification)
@@ -340,16 +388,19 @@ export const WholeBlackHoleView: React.FC<WholeBlackHoleViewProps> = ({
       // Collision Shockwave Ring
       if (isColliding) {
         const shockRadius = (8 + (1.0 - distToCollision / 0.08) * 36) * scale;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
         ctx.beginPath();
         ctx.arc(bcX, bcY, shockRadius, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(249, 115, 22, 0.85)';
-        ctx.lineWidth = 3 * scale;
-        ctx.shadowColor = '#ea580c';
-        ctx.shadowBlur = 16 * scale;
+        ctx.strokeStyle = 'rgba(234, 88, 12, 0.35)';
+        ctx.lineWidth = 10 * scale;
         ctx.stroke();
-
-        ctx.fillStyle = 'rgba(255, 237, 213, 0.45)';
+        ctx.strokeStyle = 'rgba(249, 115, 22, 0.9)';
+        ctx.lineWidth = 3 * scale;
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(255, 237, 213, 0.35)';
         ctx.fill();
+        ctx.restore();
 
         // Flash text
         ctx.fillStyle = '#ffedd5';
@@ -358,27 +409,31 @@ export const WholeBlackHoleView: React.FC<WholeBlackHoleViewProps> = ({
         ctx.fillText('COLLISION SHOCKWAVE', bcX, bcY - shockRadius - 6);
       }
 
-      // Draw Spaghettified Particle Filaments Streaming into Black Hole
-      spaghettifiedParticles.forEach(sp => {
+      // Draw Spaghettified Particle Filaments Streaming into Black Hole (Fast Sprite Blit)
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < spaghettifiedParticles.length; i++) {
+        const sp = spaghettifiedParticles[i];
         sp.distRatio += sp.speed * (0.8 + spaghProgress * 1.2);
         if (sp.distRatio > 1.0) sp.distRatio = 0.0;
 
         const sourceX = sp.isElement1 ? p1x : p2x;
         const sourceY = sp.isElement1 ? p1y : p2y;
 
-        // Infall curve towards (0, 0)
         const curX = sourceX * (1.0 - sp.distRatio);
         const curY = sourceY * (1.0 - sp.distRatio);
+        const spriteSize = sp.size * scale * (1.0 - sp.distRatio * 0.5) * 4.8;
 
-        ctx.beginPath();
-        ctx.arc(curX, curY, sp.size * scale * (1.0 - sp.distRatio * 0.5), 0, Math.PI * 2);
-        ctx.fillStyle = sp.isElement1
-          ? `rgba(251, 146, 60, ${0.85 - sp.distRatio * 0.6})`
-          : `rgba(56, 189, 248, ${0.85 - sp.distRatio * 0.6})`;
-        ctx.shadowColor = sp.isElement1 ? '#f97316' : '#0284c7';
-        ctx.shadowBlur = 6 * scale;
-        ctx.fill();
-      });
+        ctx.globalAlpha = Math.max(0.1, 0.88 - sp.distRatio * 0.6);
+        ctx.drawImage(
+          sp.isElement1 ? orangeGlowSprite : cyanGlowSprite,
+          curX - spriteSize * 0.5,
+          curY - spriteSize * 0.5,
+          spriteSize,
+          spriteSize
+        );
+      }
+      ctx.restore();
 
       // Render Element 1 (Tidally Stretched along Vector to Singularity)
       const toBH1Angle = Math.atan2(-p1y, -p1x);
@@ -390,11 +445,12 @@ export const WholeBlackHoleView: React.FC<WholeBlackHoleViewProps> = ({
       const stretch1X = r1 * (1.0 + spaghProgress * 2.2);
       const compress1Y = r1 / Math.sqrt(1.0 + spaghProgress * 2.2);
 
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.drawImage(orangeGlowSprite, -stretch1X * 1.8, -compress1Y * 1.8, stretch1X * 3.6, compress1Y * 3.6);
+      ctx.globalCompositeOperation = 'source-over';
       ctx.beginPath();
       ctx.ellipse(0, 0, stretch1X, compress1Y, 0, 0, Math.PI * 2);
       ctx.fillStyle = `#${e1.color.toString(16).padStart(6, '0')}`;
-      ctx.shadowColor = `#${e1.emissiveColor.toString(16).padStart(6, '0')}`;
-      ctx.shadowBlur = 10 * scale;
       ctx.fill();
       ctx.restore();
 
@@ -408,21 +464,24 @@ export const WholeBlackHoleView: React.FC<WholeBlackHoleViewProps> = ({
       const stretch2X = r2 * (1.0 + spaghProgress * 2.2);
       const compress2Y = r2 / Math.sqrt(1.0 + spaghProgress * 2.2);
 
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.drawImage(cyanGlowSprite, -stretch2X * 1.8, -compress2Y * 1.8, stretch2X * 3.6, compress2Y * 3.6);
+      ctx.globalCompositeOperation = 'source-over';
       ctx.beginPath();
       ctx.ellipse(0, 0, stretch2X, compress2Y, 0, 0, Math.PI * 2);
       ctx.fillStyle = `#${e2.color.toString(16).padStart(6, '0')}`;
-      ctx.shadowColor = `#${e2.emissiveColor.toString(16).padStart(6, '0')}`;
-      ctx.shadowBlur = 10 * scale;
       ctx.fill();
       ctx.restore();
 
       // Floating labels for Element 1 and Element 2
       ctx.font = `bold ${Math.max(8, Math.round(9 * scale))}px monospace`;
-      ctx.fillStyle = '#fde047';
       ctx.textAlign = 'center';
-      ctx.shadowBlur = 4;
-      ctx.shadowColor = '#000000';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+      ctx.strokeText(`1: ${e1.name.toUpperCase()}`, p1x, p1y + r1 + 12);
+      ctx.fillStyle = '#fde047';
       ctx.fillText(`1: ${e1.name.toUpperCase()}`, p1x, p1y + r1 + 12);
+      ctx.strokeText(`2: ${e2.name.toUpperCase()}`, p2x, p2y + r2 + 12);
       ctx.fillStyle = '#67e8f9';
       ctx.fillText(`2: ${e2.name.toUpperCase()}`, p2x, p2y + r2 + 12);
 
@@ -471,7 +530,7 @@ export const WholeBlackHoleView: React.FC<WholeBlackHoleViewProps> = ({
           <div>
             <div className="text-[10px] font-mono font-black text-purple-400 tracking-widest uppercase flex items-center gap-1.5">
               <span>WHOLE BLACK HOLE CAMERA • 40-EVENT 2-ELEMENT SIMULATOR</span>
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
             </div>
             <h3 className="text-sm sm:text-base font-ui font-black uppercase text-white tracking-wide">
               SUBMODE {submode.number}: {submode.name}
@@ -545,7 +604,7 @@ export const WholeBlackHoleView: React.FC<WholeBlackHoleViewProps> = ({
             {/* Top-Left Live HUD Badge */}
             <div className="absolute top-2 left-2 pointer-events-none flex flex-col gap-1">
               <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/85 border border-amber-500/40 text-[9px] font-mono font-bold text-amber-200 backdrop-blur-md">
-                <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
+                <span className="w-2 h-2 rounded-full bg-amber-400" />
                 <span>SAGITTARIUS A* EHT THERMAL MATRIX // EVENT {activeEventData.eventIndex}</span>
               </div>
               <div className="text-[9px] font-mono text-cyan-400/90 pl-1">

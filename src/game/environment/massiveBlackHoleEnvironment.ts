@@ -15,6 +15,7 @@ import {
   createCosmicDetonationMaterial,
 } from './proceduralBlackHoleShaders';
 import { OrbitalDecayDebrisSystem } from './orbitalDecayDebrisSystem';
+import { proceduralPBR } from '../rendering/ProceduralPBRTextures';
 
 export type BlackHoleQuality = 'LOW' | 'MEDIUM' | 'HIGH' | 'ULTRA' | 'MOBILE';
 
@@ -110,7 +111,9 @@ export class MassiveBlackHoleEnvironment {
   private polarJetIntensity = 0.0;
   private jetRingsGroup!: THREE.Group;
 
-  // Particle positions & velocities for animated infalling embers
+  // Particle positions & velocities for animated infalling embers (pre-allocated at ULTRA capacity, gated via setDrawRange)
+  private readonly maxPlasmaCapacity = 3500;
+  private readonly maxEmbersCapacity = 1400;
   private plasmaParticlePositions!: Float32Array;
   private plasmaParticleRadii!: Float32Array;
   private plasmaParticleAngles!: Float32Array;
@@ -588,9 +591,15 @@ export class MassiveBlackHoleEnvironment {
 
     this.baseRotationSpeed = 0.55 + this.instability * 2.8;
 
-    // Flare environmental lighting
+    // Flare environmental lighting & atmospheric shaders
     this.coreLight.intensity = 5.5 + this.instability * 7.0;
     this.rimLight.intensity = 2.5 + this.instability * 4.0;
+    if (this.coronaMaterial?.uniforms?.uInstability) {
+      this.coronaMaterial.uniforms.uInstability.value = this.instability;
+    }
+    if (this.polarJetMaterial?.uniforms?.uInstability) {
+      this.polarJetMaterial.uniforms.uInstability.value = this.instability;
+    }
   }
 
   /**
@@ -701,6 +710,13 @@ export class MassiveBlackHoleEnvironment {
     this.updateQualityUniform();
     this.configureQualityCounts();
     this.applyQualityVisibility();
+
+    if (this.orbitalPlasmaPoints?.geometry) {
+      this.orbitalPlasmaPoints.geometry.setDrawRange(0, this.plasmaCount);
+    }
+    if (this.foregroundEmbersPoints?.geometry) {
+      this.foregroundEmbersPoints.geometry.setDrawRange(0, this.embersCount);
+    }
   }
 
   /**
@@ -708,23 +724,8 @@ export class MassiveBlackHoleEnvironment {
    */
   private createVolumetricCorona(horizonRadius: number): void {
     const coronaCount = this.quality === 'LOW' || this.quality === 'MOBILE' ? 6 : 14;
-    const hazeGeo = new THREE.PlaneGeometry(horizonRadius * 7.5, horizonRadius * 7.5);
-
-    const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 256;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      const grad = ctx.createRadialGradient(128, 128, 15, 128, 128, 128);
-      grad.addColorStop(0.0, 'rgba(255, 235, 50, 0.7)');   // Sgr A* Golden-yellow core
-      grad.addColorStop(0.22, 'rgba(255, 135, 12, 0.48)'); // Fiery warm orange
-      grad.addColorStop(0.58, 'rgba(215, 30, 5, 0.24)');  // Deep ruby red
-      grad.addColorStop(0.85, 'rgba(120, 10, 2, 0.08)');  // Smoky crimson
-      grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 256, 256);
-    }
-    const hazeTexture = new THREE.CanvasTexture(canvas);
+    const hazeGeo = new THREE.PlaneGeometry(horizonRadius * 7.8, horizonRadius * 7.8);
+    const hazeTexture = proceduralPBR.getVolumetricCoronaTexture();
 
     this.coronaMaterial = new THREE.ShaderMaterial({
       uniforms: {
@@ -746,12 +747,19 @@ export class MassiveBlackHoleEnvironment {
         varying vec2 vUv;
 
         void main() {
+          vec2 p = vUv - 0.5;
+          float r = length(p) * 2.0;
+          float a = atan(p.y, p.x);
           vec4 tex = texture2D(uTexture, vUv);
-          float pulse = 0.85 + 0.15 * sin(uTime * 1.8);
-          gl_FragColor = vec4(tex.rgb * (1.0 + uInstability * 0.8), tex.a * pulse * 0.75);
+          float swirl = 0.86 + 0.14 * sin(a * 3.0 - uTime * 1.15 + r * 4.0);
+          float pulse = 0.88 + 0.12 * sin(uTime * 1.8);
+          float edgeMask = smoothstep(1.0, 0.72, r);
+          vec3 col = tex.rgb * (1.0 + uInstability * 0.7) * swirl;
+          gl_FragColor = vec4(clamp(col, 0.0, 1.8), tex.a * pulse * edgeMask * 0.72);
         }
       `,
       transparent: true,
+      side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       fog: false,
@@ -771,16 +779,17 @@ export class MassiveBlackHoleEnvironment {
    */
   private createOrbitalPlasmaParticles(horizonRadius: number): THREE.Points {
     const geo = new THREE.BufferGeometry();
-    this.plasmaParticlePositions = new Float32Array(this.plasmaCount * 3);
-    this.plasmaParticleRadii = new Float32Array(this.plasmaCount);
-    this.plasmaParticleAngles = new Float32Array(this.plasmaCount);
-    this.plasmaParticleSpeeds = new Float32Array(this.plasmaCount);
-    const colors = new Float32Array(this.plasmaCount * 3);
+    const capacity = this.maxPlasmaCapacity;
+    this.plasmaParticlePositions = new Float32Array(capacity * 3);
+    this.plasmaParticleRadii = new Float32Array(capacity);
+    this.plasmaParticleAngles = new Float32Array(capacity);
+    this.plasmaParticleSpeeds = new Float32Array(capacity);
+    const colors = new Float32Array(capacity * 3);
 
     const minR = horizonRadius * 1.1;
     const maxR = horizonRadius * 6.5;
 
-    for (let i = 0; i < this.plasmaCount; i++) {
+    for (let i = 0; i < capacity; i++) {
       const radius = minR + Math.pow(Math.random(), 1.6) * (maxR - minR);
       const angle = Math.random() * Math.PI * 2;
       const speed = (0.8 + Math.random() * 0.6) * Math.pow(horizonRadius / radius, 1.4);
@@ -813,14 +822,19 @@ export class MassiveBlackHoleEnvironment {
       }
     }
 
-    geo.setAttribute('position', new THREE.BufferAttribute(this.plasmaParticlePositions, 3));
+    const posAttr = new THREE.BufferAttribute(this.plasmaParticlePositions, 3);
+    posAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('position', posAttr);
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setDrawRange(0, this.plasmaCount);
 
     this.plasmaParticlesMaterial = new THREE.PointsMaterial({
-      size: this.quality === 'MOBILE' ? 8 : 12,
+      size: this.quality === 'MOBILE' ? 11 : 15,
+      map: proceduralPBR.getSoftGlowSprite(),
+      alphaTest: 0.005,
       vertexColors: true,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.92,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       fog: false,
@@ -828,6 +842,7 @@ export class MassiveBlackHoleEnvironment {
 
     const points = new THREE.Points(geo, this.plasmaParticlesMaterial);
     points.rotation.x = Math.PI / 2.45;
+    points.frustumCulled = false;
     return points;
   }
 
@@ -836,11 +851,12 @@ export class MassiveBlackHoleEnvironment {
    */
   private createForegroundEmbers(): THREE.Points {
     const geo = new THREE.BufferGeometry();
-    this.embersPositions = new Float32Array(this.embersCount * 3);
-    this.embersVelocities = new Float32Array(this.embersCount * 3);
-    const colors = new Float32Array(this.embersCount * 3);
+    const capacity = this.maxEmbersCapacity;
+    this.embersPositions = new Float32Array(capacity * 3);
+    this.embersVelocities = new Float32Array(capacity * 3);
+    const colors = new Float32Array(capacity * 3);
 
-    for (let i = 0; i < this.embersCount; i++) {
+    for (let i = 0; i < capacity; i++) {
       this.embersPositions[i * 3] = (Math.random() - 0.5) * 4000;
       this.embersPositions[i * 3 + 1] = (Math.random() - 0.5) * 2000;
       this.embersPositions[i * 3 + 2] = 200 + Math.random() * 2800;
@@ -865,20 +881,27 @@ export class MassiveBlackHoleEnvironment {
       }
     }
 
-    geo.setAttribute('position', new THREE.BufferAttribute(this.embersPositions, 3));
+    const posAttr = new THREE.BufferAttribute(this.embersPositions, 3);
+    posAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('position', posAttr);
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setDrawRange(0, this.embersCount);
 
     this.embersMaterial = new THREE.PointsMaterial({
-      size: this.quality === 'MOBILE' ? 5 : 7,
+      size: this.quality === 'MOBILE' ? 7 : 10,
+      map: proceduralPBR.getSoftGlowSprite(),
+      alphaTest: 0.005,
       vertexColors: true,
       transparent: true,
-      opacity: 0.75,
+      opacity: 0.8,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       fog: false,
     });
 
-    return new THREE.Points(geo, this.embersMaterial);
+    const points = new THREE.Points(geo, this.embersMaterial);
+    points.frustumCulled = false;
+    return points;
   }
 
   /**
@@ -923,16 +946,20 @@ export class MassiveBlackHoleEnvironment {
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
     const starMat = new THREE.PointsMaterial({
-      size: this.quality === 'MOBILE' ? 2.5 : 3.5,
+      size: this.quality === 'MOBILE' ? 4.0 : 5.5,
+      map: proceduralPBR.getSoftGlowSprite(),
+      alphaTest: 0.005,
       vertexColors: true,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.9,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       fog: false,
     });
 
-    return new THREE.Points(geo, starMat);
+    const points = new THREE.Points(geo, starMat);
+    points.frustumCulled = false;
+    return points;
   }
 
   /**
@@ -942,31 +969,22 @@ export class MassiveBlackHoleEnvironment {
     if (this.quality === 'MOBILE') return;
 
     const galaxyCount = 5;
+    const galaxyTex = proceduralPBR.getSpiralGalaxyTexture();
+    const sharedGeo = new THREE.PlaneGeometry(680, 680);
+
     for (let i = 0; i < galaxyCount; i++) {
-      const canvas = document.createElement('canvas');
-      canvas.width = 128;
-      canvas.height = 128;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 60);
-        grad.addColorStop(0.0, 'rgba(255, 230, 200, 0.45)');
-        grad.addColorStop(0.4, 'rgba(120, 160, 255, 0.18)');
-        grad.addColorStop(0.8, 'rgba(180, 80, 220, 0.06)');
-        grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, 128, 128);
-      }
-      const tex = new THREE.CanvasTexture(canvas);
       const mat = new THREE.MeshBasicMaterial({
-        map: tex,
+        map: galaxyTex,
+        color: i % 2 === 0 ? 0xffffff : 0xc4b5fd,
         transparent: true,
-        opacity: 0.45,
+        opacity: 0.48,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        side: THREE.DoubleSide,
         fog: false,
       });
 
-      const plane = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), mat);
+      const plane = new THREE.Mesh(sharedGeo, mat);
       const angle = (i / galaxyCount) * Math.PI * 2 + Math.random() * 0.5;
       const dist = 6000 + Math.random() * 1000;
       plane.position.set(
@@ -975,6 +993,8 @@ export class MassiveBlackHoleEnvironment {
         Math.sin(angle) * dist
       );
       plane.lookAt(0, 0, 0);
+      plane.rotateZ(Math.random() * Math.PI);
+      plane.scale.set(1.0 + Math.random() * 0.5, 0.55 + Math.random() * 0.35, 1.0);
       this.distantGalaxiesGroup.add(plane);
     }
   }
@@ -1001,8 +1021,10 @@ export class MassiveBlackHoleEnvironment {
         varying vec2 vUv;
         varying vec3 vNormal;
         varying vec3 vViewPosition;
+        varying vec3 vLocalPos;
         void main() {
           vUv = uv;
+          vLocalPos = position;
           vNormal = normalize(normalMatrix * normal);
           vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
           vViewPosition = -mvPos.xyz;
@@ -1016,29 +1038,33 @@ export class MassiveBlackHoleEnvironment {
         varying vec2 vUv;
         varying vec3 vNormal;
         varying vec3 vViewPosition;
+        varying vec3 vLocalPos;
 
         void main() {
           float along = vUv.y;
-          float theta = atan(vNormal.z, vNormal.x);
+          float phi = atan(vLocalPos.z, vLocalPos.x);
 
-          float stream = sin(along * 32.0 - uTime * 16.0 + sin(theta * 4.0));
-          float shockNodes = pow(abs(sin(along * 12.0 * 3.14159)), 3.5);
+          // Helical Blandford-Znajek magnetic flux ropes + relativistic Lorentz-boosted shock knots
+          float helixA = 0.5 + 0.5 * sin(phi * 3.0 + along * 28.0 - uTime * 15.0);
+          float helixB = 0.5 + 0.5 * sin(phi * 5.0 - along * 18.0 - uTime * 10.5);
+          float stream = helixA * 0.65 + helixB * 0.35;
+          float shockNodes = pow(0.5 + 0.5 * sin(along * 22.0 - uTime * 11.0), 4.0);
 
           vec3 viewDir = normalize(vViewPosition);
-          float fresnel = 1.0 - abs(dot(vNormal, viewDir));
-          fresnel = pow(fresnel, 1.5);
+          float rimSoft = pow(abs(dot(normalize(vNormal), viewDir)), 1.35);
 
-          vec3 colCore = vec3(1.0, 0.98, 0.92);
-          vec3 colYellow = vec3(1.0, 0.88, 0.22);
-          vec3 colRed = vec3(0.92, 0.22, 0.04);
+          vec3 colCore = vec3(1.0, 0.98, 0.90);
+          vec3 colYellow = vec3(1.0, 0.85, 0.25);
+          vec3 colRed = vec3(0.95, 0.20, 0.04);
 
-          vec3 col = mix(colYellow, colCore, fresnel * 0.7 + shockNodes * 0.3);
-          col = mix(col, colRed, along * 0.68);
+          vec3 col = mix(colYellow, colCore, rimSoft * 0.65 + shockNodes * 0.35);
+          col = mix(col, colRed, smoothstep(0.15, 0.92, along) * 0.72);
+          col *= (1.0 + uInstability * 0.35);
 
-          float fade = smoothstep(0.01, 0.09, along) * smoothstep(1.0, 0.78, along);
-          float alpha = (fresnel * 0.7 + 0.3 * shockNodes + 0.2 * stream) * fade * uIntensity;
+          float fade = smoothstep(0.0, 0.10, along) * smoothstep(1.0, 0.72, along);
+          float alpha = (rimSoft * (0.45 + 0.45 * stream) + 0.35 * shockNodes) * fade * uIntensity;
 
-          gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.95));
+          gl_FragColor = vec4(clamp(col, 0.0, 2.0), clamp(alpha, 0.0, 0.92));
         }
       `,
       transparent: true,
@@ -1266,24 +1292,34 @@ export class MassiveBlackHoleEnvironment {
    */
   public dispose(): void {
     this.scene.remove(this.root);
-    this.eventHorizonMesh?.geometry?.dispose();
-    this.horizonRippleMesh?.geometry?.dispose();
-    this.equatorialDiskMesh?.geometry?.dispose();
-    this.upperLensedArcMesh?.geometry?.dispose();
-    this.lowerLensedArcMesh?.geometry?.dispose();
-    this.photonRingMesh?.geometry?.dispose();
-    this.secondaryPhotonRingMesh?.geometry?.dispose();
-    this.gravitationalLensMesh?.geometry?.dispose();
-    this.orbitalPlasmaPoints?.geometry?.dispose();
-    this.foregroundEmbersPoints?.geometry?.dispose();
-    this.deepSpaceStarsPoints?.geometry?.dispose();
-    this.cosmicDetonationMesh?.geometry?.dispose();
+
+    this.root.traverse(obj => {
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.Points || obj instanceof THREE.Line) {
+        obj.geometry?.dispose();
+        if (Array.isArray(obj.material)) {
+          obj.material.forEach(m => m.dispose());
+        } else {
+          obj.material?.dispose();
+        }
+      }
+    });
+
+    this.activeShockwaves.forEach(sw => {
+      sw.mesh.geometry.dispose();
+      sw.mat.dispose();
+    });
+    this.activeShockwaves = [];
 
     this.diskMaterial?.dispose();
     this.lensedArcMaterial?.dispose();
     this.photonRingMaterial?.dispose();
     this.secondaryPhotonRingMaterial?.dispose();
     this.lensDistortionMaterial?.dispose();
+    this.coronaMaterial?.dispose();
+    this.polarJetMaterial?.dispose();
+    this.singularityFlashMaterial?.dispose();
+    this.plasmaParticlesMaterial?.dispose();
+    this.embersMaterial?.dispose();
     this.plasmaStreamsMaterial?.dispose();
     this.detonationMaterial?.dispose();
     this.orbitalDecayDebrisSystem?.dispose();

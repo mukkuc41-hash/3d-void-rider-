@@ -15,6 +15,7 @@ import { HazardDebris, RepairPickup } from './convoyTypes';
 import { CAMPAIGN_REGIONS } from './convoyCampaignRegions';
 import { convoyChamberGates } from './convoyChamberGates';
 import { convoyAdaptiveRoute } from './convoyAdaptiveRoute';
+import { proceduralPBR } from '../rendering/ProceduralPBRTextures';
 
 export class ConvoyEnvironment {
   public group: THREE.Group;
@@ -139,14 +140,20 @@ export class ConvoyEnvironment {
     // -------------------------------------------------------------------------
     // 1. ZONE 1: OCTAGONAL OUTER SHELL & OBSERVATION TOWERS
     // -------------------------------------------------------------------------
+    const hullTex = proceduralPBR.getHullArmorTextures(8, 4);
     const octRadius = 520;
     const octHeight = 340;
     const octMat = new THREE.MeshStandardMaterial({
-      color: 0x0f172a,
+      color: 0x162238,
+      normalMap: hullTex.normalMap,
+      normalScale: new THREE.Vector2(1.0, 1.0),
+      roughnessMap: hullTex.roughnessMap,
+      metalnessMap: hullTex.metalnessMap,
       metalness: 0.9,
-      roughness: 0.22,
+      roughness: 0.38,
       emissive: 0x071520,
-      emissiveIntensity: 0.6,
+      emissiveIntensity: 0.45,
+      envMapIntensity: 1.35,
       side: THREE.DoubleSide,
     });
 
@@ -154,6 +161,7 @@ export class ConvoyEnvironment {
     const octGeo = new THREE.CylinderGeometry(octRadius, octRadius * 1.05, octHeight, 8, 1, true);
     const octShell = new THREE.Mesh(octGeo, octMat);
     octShell.position.set(0, -60, 0);
+    octShell.receiveShadow = true;
     terminal.add(octShell);
 
     // 8 Corner Perimeter Towers with high-intensity warning beacons
@@ -1335,11 +1343,16 @@ export class ConvoyEnvironment {
   private buildDebrisField() {
     // 24 Breakable physical asteroids placed along the Event 2 corridor (t ~ 0.18 to 0.32)
     this.asteroids = [];
+    const rockTex = proceduralPBR.getAsteroidRockTextures();
     const asteroidMat = new THREE.MeshStandardMaterial({
-      color: 0x475569,
-      roughness: 0.85,
-      metalness: 0.2,
-      flatShading: true,
+      color: 0x94a3b8,
+      map: rockTex.map,
+      normalMap: rockTex.normalMap,
+      normalScale: new THREE.Vector2(1.4, 1.4),
+      roughnessMap: rockTex.roughnessMap,
+      roughness: 0.9,
+      metalness: 0.22,
+      envMapIntensity: 1.15,
     });
 
     for (let i = 0; i < 24; i++) {
@@ -1356,9 +1369,20 @@ export class ConvoyEnvironment {
         .add(new THREE.Vector3(0, heightOffset, 0));
 
       const radius = 12 + (i % 4) * 6;
-      const geo = new THREE.DodecahedronGeometry(radius, 1);
+      const geo = new THREE.IcosahedronGeometry(radius, 2);
+      const posAttr = geo.attributes.position;
+      for (let v = 0; v < posAttr.count; v++) {
+        const vx = posAttr.getX(v);
+        const vy = posAttr.getY(v);
+        const vz = posAttr.getZ(v);
+        const n = 1 + (Math.sin(vx * 0.23 + i) + Math.cos(vy * 0.27 - i) + Math.sin(vz * 0.19)) * 0.11;
+        posAttr.setXYZ(v, vx * n, vy * n, vz * n);
+      }
+      geo.computeVertexNormals();
       const mesh = new THREE.Mesh(geo, asteroidMat);
       mesh.position.copy(pos);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
 
       this.group.add(mesh);
       this.asteroids.push({
@@ -1590,22 +1614,31 @@ export class ConvoyEnvironment {
     starGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
     const starMat = new THREE.PointsMaterial({
-      size: 5.0,
+      size: 14.0,
+      map: proceduralPBR.getSoftGlowSprite(),
       vertexColors: true,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.92,
+      alphaTest: 0.01,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
     });
 
     const stars = new THREE.Points(starGeo, starMat);
     this.group.add(stars);
 
-    // Distant Gas Giant in the deep void
-    const planetGeo = new THREE.SphereGeometry(700, 32, 32);
-    const planetMat = new THREE.MeshBasicMaterial({
-      color: 0x042f2e,
-      wireframe: true,
-      transparent: true,
-      opacity: 0.3,
+    // Distant Photoreal Textured Gas Giant in the deep void
+    const { surface } = proceduralPBR.getPlanetTextures();
+    const planetGeo = new THREE.SphereGeometry(720, 48, 36);
+    const planetMat = new THREE.MeshStandardMaterial({
+      map: surface.map,
+      normalMap: surface.normalMap,
+      roughnessMap: surface.roughnessMap,
+      emissive: new THREE.Color(0x0d9488),
+      emissiveMap: surface.emissiveMap,
+      emissiveIntensity: 0.5,
+      roughness: 0.85,
+      metalness: 0.08,
     });
     const planet = new THREE.Mesh(planetGeo, planetMat);
     planet.position.set(3200, -800, -5000);

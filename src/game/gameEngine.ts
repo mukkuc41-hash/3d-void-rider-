@@ -130,6 +130,9 @@ import {
   BossDreadnoughtTelemetry,
   JuggernautModeTelemetry,
 } from '../types';
+import { proceduralPBR } from './rendering/ProceduralPBRTextures';
+import { RenderPipelineManager, detectSoftwareWebGL } from './rendering/RenderPipelineManager';
+import { CosmicAtmosphereSystem } from './rendering/CosmicAtmosphereSystem';
 
 export interface LocalAIRacer {
   id: string;
@@ -233,12 +236,24 @@ const _botPos = new THREE.Vector3();
 const _botOffsetBinormal = new THREE.Vector3();
 const _botOffsetNormal = new THREE.Vector3();
 const _aiVel = new THREE.Vector3();
+const _camTarget = new THREE.Vector3();
+const _camLook = new THREE.Vector3();
+const _camTmpA = new THREE.Vector3();
+const _camTmpB = new THREE.Vector3();
+const _camToBH = new THREE.Vector3();
+const _creditPullDir = new THREE.Vector3();
+const _shadowFollowOffset = new THREE.Vector3(70, 140, 90);
 
 export class GameEngine {
   private container: HTMLElement;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private renderer: THREE.WebGLRenderer;
+  private pipelineManager: RenderPipelineManager | null = null;
+  private atmosphereSystem: CosmicAtmosphereSystem | null = null;
+  private mainHemiLight: THREE.HemisphereLight | null = null;
+  private cachedWidth: number = 1280;
+  private cachedHeight: number = 720;
   private animFrameId: number = 0;
   private isContextLost: boolean = false;
   private resizeObserver: ResizeObserver | null = null;
@@ -566,10 +581,14 @@ export class GameEngine {
     // Safe initial dimensions
     const initialWidth = Math.max(1, this.container.clientWidth || window.innerWidth || 1280);
     const initialHeight = Math.max(1, this.container.clientHeight || window.innerHeight || 720);
+    this.cachedWidth = initialWidth;
+    this.cachedHeight = initialHeight;
+
+    const isSoftwareGl = detectSoftwareWebGL();
 
     // Scene & Camera
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0x050510, 0.0012);
+    this.scene.fog = new THREE.FogExp2(0x050814, 0.00085);
     this.camera = new THREE.PerspectiveCamera(
       65,
       initialWidth / initialHeight,
@@ -580,13 +599,18 @@ export class GameEngine {
 
     // Renderer
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: !isSoftwareGl,
       powerPreference: 'high-performance',
     });
     this.renderer.setSize(initialWidth, initialHeight, false);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.3;
+    this.renderer.toneMappingExposure = 1.22;
+    this.renderer.shadowMap.enabled = !isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    proceduralPBR.configure(this.renderer);
 
     // Fluid canvas styling ensuring full viewport coverage
     this.renderer.domElement.style.width = '100%';
@@ -597,6 +621,16 @@ export class GameEngine {
     this.renderer.domElement.style.left = '0';
     this.container.appendChild(this.renderer.domElement);
 
+    // HDR Post-Processing & PMREM IBL Pipeline
+    this.pipelineManager = new RenderPipelineManager(
+      this.renderer,
+      this.scene,
+      this.camera,
+      initialWidth,
+      initialHeight,
+      isSoftwareGl
+    );
+
     // WebGL Context Safety Handlers
     this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
@@ -606,6 +640,7 @@ export class GameEngine {
 
     this.renderer.domElement.addEventListener('webglcontextrestored', () => {
       this.isContextLost = false;
+      this.pipelineManager?.handleContextRestored();
       console.log('[VOID-RIDER Engine] WebGL Context Restored. Resuming render loop.');
     }, false);
 
@@ -769,13 +804,16 @@ export class GameEngine {
     });
     this.finishCinematicManager.setMode(this.activeGameMode);
 
-    // Prewarm Shaders & Compile Scene Ahead of Time for Stutter-Free Start
-    try {
-      this.renderer.compile(this.scene, this.camera);
-    } catch (_) {}
+    // Prewarm Shaders & Compile Scene Ahead of Time for Stutter-Free Start (GPU only)
+    if (!this.pipelineManager?.isSoftwareGl) {
+      try {
+        this.renderer.compile(this.scene, this.camera);
+      } catch (_) {}
+    }
 
-    // Resize Handlers (Window & ResizeObserver)
+    // Resize Handlers (Window, VisualViewport & ResizeObserver)
     window.addEventListener('resize', this.onResize);
+    window.visualViewport?.addEventListener('resize', this.onResize);
     if (typeof ResizeObserver !== 'undefined' && this.container) {
       this.resizeObserver = new ResizeObserver(() => {
         this.onResize();
@@ -794,15 +832,32 @@ export class GameEngine {
   }
 
   private initLighting() {
-    this.mainAmbientLight = new THREE.AmbientLight(0x1a1a3a, 1.2);
+    this.mainAmbientLight = new THREE.AmbientLight(0x131b33, 0.75);
     this.scene.add(this.mainAmbientLight);
 
-    this.mainDirLight = new THREE.DirectionalLight(0x88bbff, 2.0);
-    this.mainDirLight.position.set(100, 300, 200);
-    this.scene.add(this.mainDirLight);
+    // Cool sky / deep space HemisphereLight fill for natural gradient shadows
+    this.mainHemiLight = new THREE.HemisphereLight(0x60a5fa, 0x090d1a, 1.05);
+    this.scene.add(this.mainHemiLight);
 
-    const purpleLight = new THREE.DirectionalLight(0xcc22ff, 1.5);
-    purpleLight.position.set(-200, -100, -300);
+    // Warm Stellar Key Light with tight follow-frustum shadows
+    this.mainDirLight = new THREE.DirectionalLight(0xfff4e6, 2.35);
+    this.mainDirLight.position.set(100, 260, 180);
+    this.mainDirLight.castShadow = true;
+    this.mainDirLight.shadow.mapSize.set(1024, 1024);
+    this.mainDirLight.shadow.camera.near = 10;
+    this.mainDirLight.shadow.camera.far = 420;
+    this.mainDirLight.shadow.camera.left = -95;
+    this.mainDirLight.shadow.camera.right = 95;
+    this.mainDirLight.shadow.camera.top = 95;
+    this.mainDirLight.shadow.camera.bottom = -95;
+    this.mainDirLight.shadow.bias = -0.0004;
+    this.mainDirLight.shadow.normalBias = 0.025;
+    this.scene.add(this.mainDirLight);
+    this.scene.add(this.mainDirLight.target);
+
+    // Cool Cosmic Rim Backlight for sharp edge highlights on ships and asteroids
+    const purpleLight = new THREE.DirectionalLight(0xa855f7, 1.35);
+    purpleLight.position.set(-200, -80, -300);
     this.scene.add(purpleLight);
 
     // Initialize Dynamic Cosmic Environment Director
@@ -820,44 +875,10 @@ export class GameEngine {
   }
 
   private initSkyboxAndStars() {
-    const starCount = 2800;
-    const starGeo = new THREE.BufferGeometry();
-    const starPositions = new Float32Array(starCount * 3);
-    const starColors = new Float32Array(starCount * 3);
-
-    const palette = [
-      new THREE.Color('#ffffff'),
-      new THREE.Color('#00f0ff'),
-      new THREE.Color('#d000ff'),
-      new THREE.Color('#ffaa00'),
-    ];
-
-    for (let i = 0; i < starCount; i++) {
-      const radius = 1200 + Math.random() * 1200;
-      const theta = Math.random() * Math.PI * 2;
-      const phi = Math.acos(Math.random() * 2 - 1);
-
-      starPositions[i * 3] = radius * Math.sin(phi) * Math.cos(theta);
-      starPositions[i * 3 + 1] = radius * Math.sin(phi) * Math.sin(theta);
-      starPositions[i * 3 + 2] = radius * Math.cos(phi);
-
-      const col = palette[Math.floor(Math.random() * palette.length)];
-      starColors[i * 3] = col.r;
-      starColors[i * 3 + 1] = col.g;
-      starColors[i * 3 + 2] = col.b;
-    }
-
-    starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
-    starGeo.setAttribute('color', new THREE.BufferAttribute(starColors, 3));
-
-    const starMat = new THREE.PointsMaterial({
-      size: 2.8,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.85,
-    });
-    this.starParticles = new THREE.Points(starGeo, starMat);
-    this.scene.add(this.starParticles);
+    this.atmosphereSystem = new CosmicAtmosphereSystem(
+      this.scene,
+      this.renderer.getPixelRatio()
+    );
   }
 
   private initCelestialBodies() {
@@ -1004,23 +1025,16 @@ export class GameEngine {
   }
 
   private updateCelestialBodies(dt: number) {
-    if (this.giantPlanetMesh) {
-      this.giantPlanetMesh.rotation.y += 0.0004;
-    }
-    if (this.planetRingsMesh) {
-      this.planetRingsMesh.rotation.z += 0.0006;
-    }
-    if (this.wormholeAccretionGroup) {
-      this.wormholeAccretionGroup.children[0].rotation.z += 0.015;
-      this.wormholeAccretionGroup.children[1].rotation.z -= 0.009;
-      if (this.wormholeAccretionGroup.children[2]) {
-        this.wormholeAccretionGroup.children[2].rotation.z += 0.02;
-      }
-      const s = 1.0 + Math.sin(Date.now() * 0.002) * 0.05;
-      this.wormholeAccretionGroup.children[3]?.scale.set(s, s, s);
+    if (this.atmosphereSystem) {
+      this.atmosphereSystem.update(
+        dt,
+        this.totalTimeElapsed,
+        this.camera.position,
+        this.camera.far
+      );
     }
     if (this.spaceStationGroup) {
-      this.spaceStationGroup.rotation.y += 0.0018;
+      this.spaceStationGroup.rotation.y += dt * 0.11;
     }
   }
 
@@ -1035,10 +1049,14 @@ export class GameEngine {
     }
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     const mat = new THREE.PointsMaterial({
-      color: 0x00f0ff,
-      size: 1.2,
+      color: 0x38bdf8,
+      size: 1.5,
+      map: proceduralPBR.getSoftGlowSprite(),
       transparent: true,
-      opacity: 0.5,
+      opacity: 0.55,
+      alphaTest: 0.01,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
     });
     this.speedParticles = new THREE.Points(geo, mat);
     this.scene.add(this.speedParticles);
@@ -1064,10 +1082,12 @@ export class GameEngine {
     geo.setAttribute('color', new THREE.BufferAttribute(this.thrusterColorsArray, 3));
 
     const mat = new THREE.PointsMaterial({
-      size: 2.2,
+      size: 3.4,
+      map: proceduralPBR.getSoftGlowSprite(),
       vertexColors: true,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.9,
+      alphaTest: 0.01,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -1096,10 +1116,12 @@ export class GameEngine {
     geo.setAttribute('color', new THREE.BufferAttribute(this.sparkColorsArray, 3));
 
     const mat = new THREE.PointsMaterial({
-      size: 2.6,
+      size: 4.0,
+      map: proceduralPBR.getSoftGlowSprite(),
       vertexColors: true,
       transparent: true,
       opacity: 0.95,
+      alphaTest: 0.01,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -1177,12 +1199,21 @@ export class GameEngine {
     roadGeo.setIndex(indices);
     roadGeo.computeVertexNormals();
 
-    const roadMat = new THREE.MeshStandardMaterial({
-      color: this.trackId === 'nebula_rift' ? 0x080c1e : 0x0a0c16,
-      roughness: 0.25,
-      metalness: 0.8,
+    const trackTex = proceduralPBR.getTrackSurfaceTextures();
+    const roadMat = new THREE.MeshPhysicalMaterial({
+      color: this.trackId === 'nebula_rift' ? 0x162040 : 0x1a2033,
+      map: trackTex.map,
+      normalMap: trackTex.normalMap,
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      roughnessMap: trackTex.roughnessMap,
+      roughness: 0.65,
+      metalness: 0.78,
+      clearcoat: 0.55,
+      clearcoatRoughness: 0.16,
+      envMapIntensity: 1.4,
     });
     const roadMesh = new THREE.Mesh(roadGeo, roadMat);
+    roadMesh.receiveShadow = true;
     this.trackMeshGroup.add(roadMesh);
 
     const leftRailPoints: THREE.Vector3[] = [];
@@ -1597,21 +1628,30 @@ export class GameEngine {
     const asteroids = this.track.obstacles;
     this.asteroidPoolSize = Math.max(asteroids.length + 16, 64);
 
-    const baseGeo = new THREE.DodecahedronGeometry(1.0, 1);
+    const baseGeo = new THREE.IcosahedronGeometry(1.0, 2);
     const posAttr = baseGeo.attributes.position;
     for (let i = 0; i < posAttr.count; i++) {
       const vx = posAttr.getX(i);
       const vy = posAttr.getY(i);
       const vz = posAttr.getZ(i);
-      const factor = 1 + (Math.sin(vx * 2) + Math.cos(vy * 2)) * 0.14;
+      const factor =
+        1 +
+        (Math.sin(vx * 2.4 + vy * 1.1) + Math.cos(vy * 2.8 - vz * 1.3) + Math.sin(vz * 3.1 + vx * 0.7)) *
+          0.095;
       posAttr.setXYZ(i, vx * factor, vy * factor, vz * factor);
     }
     baseGeo.computeVertexNormals();
 
+    const rockTex = proceduralPBR.getAsteroidRockTextures();
     const instancedMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.75,
-      metalness: 0.2,
+      map: rockTex.map,
+      normalMap: rockTex.normalMap,
+      normalScale: new THREE.Vector2(1.4, 1.4),
+      roughnessMap: rockTex.roughnessMap,
+      roughness: 0.88,
+      metalness: 0.22,
+      envMapIntensity: 1.2,
     });
 
     this.asteroidInstancedMesh = new THREE.InstancedMesh(
@@ -1619,6 +1659,8 @@ export class GameEngine {
       instancedMat,
       this.asteroidPoolSize
     );
+    this.asteroidInstancedMesh.castShadow = true;
+    this.asteroidInstancedMesh.receiveShadow = true;
     this.asteroidInstancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
     const normalColor = new THREE.Color(0x606578);
@@ -1982,8 +2024,13 @@ export class GameEngine {
 
     this.playerThrusters = [];
     this.playerShipGroup.traverse(child => {
-      if (child.name === 'thruster_flame' && child instanceof THREE.Mesh) {
-        this.playerThrusters.push(child);
+      if (child instanceof THREE.Mesh) {
+        if (child.name === 'thruster_flame') {
+          this.playerThrusters.push(child);
+        } else if (child.name !== 'ship_underglow') {
+          child.castShadow = true;
+          child.receiveShadow = true;
+        }
       }
     });
 
@@ -3508,6 +3555,7 @@ export class GameEngine {
       // Update Dynamic Cosmic Environment Director (Atmosphere, Fog, Light, Particles)
       if (this.environmentDirector) {
         const envResult = this.environmentDirector.update(dt);
+        this.atmosphereSystem?.setBiomeTint(envResult.accentHex, envResult.biome.fogColor);
         this.callbacks.onCosmicBiomeUpdate?.(envResult.biome);
       }
 
@@ -5743,60 +5791,56 @@ export class GameEngine {
       }
     }
 
-    let targetCamPos: THREE.Vector3;
-    let lookTarget: THREE.Vector3;
+    // Zero-GC frame-rate independent damped camera rig
+    const targetCamPos = _camTarget;
+    const lookTarget = _camLook;
 
     if (this.cameraMode === 'COCKPIT') {
-      targetCamPos = this.playerShipGroup.position
-        .clone()
-        .add(sample.tangent.clone().multiplyScalar(2.0))
-        .add(sample.normal.clone().multiplyScalar(1.2));
-      lookTarget = this.playerShipGroup.position
-        .clone()
-        .add(sample.tangent.clone().multiplyScalar(40));
+      targetCamPos
+        .copy(this.playerShipGroup.position)
+        .addScaledVector(sample.tangent, 2.0)
+        .addScaledVector(sample.normal, 1.2);
+      lookTarget
+        .copy(this.playerShipGroup.position)
+        .addScaledVector(sample.tangent, 40);
     } else if (this.cameraMode === 'CHASE_FAR') {
       const behindDistance = 20 + (this.isBoosting ? 5 : 0);
       const heightOffset = 6.8;
-      targetCamPos = this.playerShipGroup.position
-        .clone()
-        .add(sample.tangent.clone().multiplyScalar(-behindDistance))
-        .add(sample.normal.clone().multiplyScalar(heightOffset));
-      lookTarget = this.playerShipGroup.position
-        .clone()
-        .add(sample.tangent.clone().multiplyScalar(28));
+      targetCamPos
+        .copy(this.playerShipGroup.position)
+        .addScaledVector(sample.tangent, -behindDistance)
+        .addScaledVector(sample.normal, heightOffset);
+      lookTarget
+        .copy(this.playerShipGroup.position)
+        .addScaledVector(sample.tangent, 28);
     } else if (this.cameraMode === 'WHOLE_BLACK_HOLE') {
-      const bhPos = this.supermassiveBlackHole?.root.position ?? new THREE.Vector3(0, 180, -3500);
-      // Elevated, wide panoramic vantage showing the ship along with the entire black hole system
+      if (this.supermassiveBlackHole?.root) {
+        _camTmpA.copy(this.supermassiveBlackHole.root.position);
+      } else {
+        _camTmpA.set(0, 180, -3500);
+      }
       const behindDist = 38 + (this.isBoosting ? 8 : 0);
       const heightOffset = 22.0;
-      targetCamPos = this.playerShipGroup.position
-        .clone()
-        .add(sample.tangent.clone().multiplyScalar(-behindDist))
-        .add(sample.normal.clone().multiplyScalar(heightOffset));
+      targetCamPos
+        .copy(this.playerShipGroup.position)
+        .addScaledVector(sample.tangent, -behindDist)
+        .addScaledVector(sample.normal, heightOffset);
 
-      // Vector toward the black hole center
-      const toBH = bhPos.clone().sub(this.playerShipGroup.position).normalize();
-
-      // Look point: frames both the track forward trajectory and the massive black hole on the horizon
-      const forwardLook = this.playerShipGroup.position
-        .clone()
-        .add(sample.tangent.clone().multiplyScalar(35));
-      const bhLook = this.playerShipGroup.position
-        .clone()
-        .add(toBH.clone().multiplyScalar(220))
-        .add(new THREE.Vector3(0, 35, 0));
-
-      lookTarget = forwardLook.lerp(bhLook, 0.48);
+      _camToBH.copy(_camTmpA).sub(this.playerShipGroup.position).normalize();
+      lookTarget.copy(this.playerShipGroup.position).addScaledVector(sample.tangent, 35);
+      _camTmpB.copy(this.playerShipGroup.position).addScaledVector(_camToBH, 220);
+      _camTmpB.y += 35;
+      lookTarget.lerp(_camTmpB, 0.48);
     } else {
       const behindDistance = 14 + (this.isBoosting ? 4 : 0);
       const heightOffset = 5.2;
-      targetCamPos = this.playerShipGroup.position
-        .clone()
-        .add(sample.tangent.clone().multiplyScalar(-behindDistance))
-        .add(sample.normal.clone().multiplyScalar(heightOffset));
-      lookTarget = this.playerShipGroup.position
-        .clone()
-        .add(sample.tangent.clone().multiplyScalar(25));
+      targetCamPos
+        .copy(this.playerShipGroup.position)
+        .addScaledVector(sample.tangent, -behindDistance)
+        .addScaledVector(sample.normal, heightOffset);
+      lookTarget
+        .copy(this.playerShipGroup.position)
+        .addScaledVector(sample.tangent, 25);
     }
 
     if (this.extendedPathManager && this.playerShipGroup) {
@@ -5833,15 +5877,20 @@ export class GameEngine {
       this.cameraShake = Math.max(0, this.cameraShake - dt * 2.0);
     }
 
-    const lerpRate = this.cameraMode === 'COCKPIT' ? 0.35 : 0.15;
-    this.camera.position.lerp(targetCamPos, lerpRate);
+    // Frame-rate independent exponential damping (silky smooth across 30/60/120/144Hz)
+    const camLambda = this.cameraMode === 'COCKPIT' ? 24 : 11;
+    this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, targetCamPos.x, camLambda, dt);
+    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, targetCamPos.y, camLambda, dt);
+    this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, targetCamPos.z, camLambda, dt);
     this.camera.lookAt(lookTarget);
 
     const targetCamRoll = -this.input.steer * (this.isDrifting ? 0.22 : 0.14);
-    this.cameraRoll = THREE.MathUtils.lerp(this.cameraRoll, targetCamRoll, 0.12);
+    this.cameraRoll = THREE.MathUtils.damp(this.cameraRoll, targetCamRoll, 8.5, dt);
     this.camera.rotateZ(this.cameraRoll);
 
-    let desiredFov = (this.isBoosting ? 82 : this.cameraMode === 'COCKPIT' ? 74 : this.cameraMode === 'WHOLE_BLACK_HOLE' ? 84 : 65) + this.collisionFovPunch;
+    const aspect = this.camera.aspect || 1;
+    const portraitFovBoost = aspect < 0.85 ? Math.min(12, (0.85 - aspect) * 26) : 0;
+    let desiredFov = (this.isBoosting ? 82 : this.cameraMode === 'COCKPIT' ? 74 : this.cameraMode === 'WHOLE_BLACK_HOLE' ? 84 : 65) + portraitFovBoost + this.collisionFovPunch;
     if (this.cameraMode === 'WHOLE_BLACK_HOLE' && this.camera.far < 15000) {
       this.camera.far = 15000;
       this.camera.updateProjectionMatrix();
@@ -5850,8 +5899,8 @@ export class GameEngine {
       desiredFov = 94; // Tidal force gravitational distortion FOV
     }
     this.collisionFovPunch = Math.max(0, this.collisionFovPunch - dt * 22);
-    this.targetFov = THREE.MathUtils.lerp(this.targetFov, desiredFov, 0.16);
-    if (Math.abs(this.camera.fov - this.targetFov) > 0.05) {
+    this.targetFov = THREE.MathUtils.damp(this.targetFov, desiredFov, 10, dt);
+    if (Math.abs(this.camera.fov - this.targetFov) > 0.04) {
       this.camera.fov = this.targetFov;
       this.camera.updateProjectionMatrix();
     }
@@ -6113,22 +6162,26 @@ export class GameEngine {
       ? 28 + (this.localUpgrades.magnetRange || 0) * 8
       : 3.2;
 
+    const magnetRadiusSq = magnetRadius * magnetRadius;
+    const pickupRadiusSq = 3.2 * 3.2;
+
     let needsUpdate = false;
     for (let i = 0; i < credits.length; i++) {
       const c = credits[i];
       if (c.collected) continue;
 
       c.rotation = (c.rotation || 0) + dt * 2.5;
-      const dist = shipPos.distanceTo(c.position);
+      const distSq = shipPos.distanceToSquared(c.position);
 
-      if (magnetActive && dist < magnetRadius && dist > 1.0) {
-        const pullDir = shipPos.clone().sub(c.position).normalize();
+      if (magnetActive && distSq < magnetRadiusSq && distSq > 1.0) {
+        const dist = Math.sqrt(distSq);
+        _creditPullDir.copy(shipPos).sub(c.position).divideScalar(dist);
         const pullSpeed = (1 - dist / magnetRadius) * 45 + 15;
-        c.position.add(pullDir.multiplyScalar(pullSpeed * dt));
+        c.position.addScaledVector(_creditPullDir, pullSpeed * dt);
         needsUpdate = true;
       }
 
-      if (dist < 3.2) {
+      if (distSq < pickupRadiusSq) {
         c.collected = true;
         this.sessionCredits += c.value;
         sound.playCreditPickup();
@@ -6616,18 +6669,28 @@ export class GameEngine {
   public graphicsQuality: GraphicsQuality = 'HIGH';
   public setGraphicsQuality(quality: GraphicsQuality) {
     this.graphicsQuality = quality;
-    const pixelRatio =
-      quality === 'LOW'
-        ? 1.0
-        : quality === 'MEDIUM'
-        ? Math.min(window.devicePixelRatio, 1.25)
-        : Math.min(window.devicePixelRatio, 2.0);
-    this.renderer.setPixelRatio(pixelRatio);
-    if (this.container) {
-      this.renderer.setSize(this.container.clientWidth, this.container.clientHeight);
+    if (this.pipelineManager) {
+      this.pipelineManager.applyQualitySettings(quality);
+    } else {
+      const pixelRatio =
+        quality === 'LOW'
+          ? 1.0
+          : quality === 'MEDIUM'
+          ? Math.min(window.devicePixelRatio, 1.25)
+          : Math.min(window.devicePixelRatio, 2.0);
+      this.renderer.setPixelRatio(pixelRatio);
+    }
+    this.atmosphereSystem?.setPixelRatio(this.renderer.getPixelRatio());
+    if (this.mainDirLight) {
+      const shadowRes = quality === 'ULTRA' ? 2048 : 1024;
+      if (this.mainDirLight.shadow.mapSize.width !== shadowRes) {
+        this.mainDirLight.shadow.mapSize.set(shadowRes, shadowRes);
+        this.mainDirLight.shadow.map?.dispose();
+        this.mainDirLight.shadow.map = null;
+      }
     }
     if (this.supermassiveBlackHole) {
-      this.supermassiveBlackHole.setQuality(quality === 'LOW' ? 'LOW' : quality === 'MEDIUM' ? 'MEDIUM' : 'HIGH');
+      this.supermassiveBlackHole.setQuality(quality);
     }
   }
 
@@ -6757,6 +6820,8 @@ export class GameEngine {
       }
     }
 
+    this.atmosphereSystem?.setBlackHoleFocus(mode === 'BLACK_HOLE' || mode === 'SINGULARITY_RUN');
+
     if (this.blackHoleCinematicManager) {
       if (mode === 'BLACK_HOLE') {
         this.blackHoleCinematicManager.start('INTRO');
@@ -6765,7 +6830,7 @@ export class GameEngine {
         }
         if (!this.supermassiveBlackHole) {
           this.supermassiveBlackHole = new SupermassiveBlackHoleVisuals(this.scene);
-          this.supermassiveBlackHole.setQuality(this.graphicsQuality === 'LOW' ? 'LOW' : this.graphicsQuality === 'MEDIUM' ? 'MEDIUM' : 'HIGH');
+          this.supermassiveBlackHole.setQuality(this.graphicsQuality);
         }
         if (!this.planetaryCollision) {
           this.planetaryCollision = new PlanetaryCollisionVisuals(this.scene);
@@ -7668,12 +7733,14 @@ export class GameEngine {
   }
 
   private loop = () => {
-    this.animFrameId = requestAnimationFrame(this.loop);
-    if (this.isContextLost) return;
+    if (this.isContextLost) {
+      this.animFrameId = requestAnimationFrame(this.loop);
+      return;
+    }
 
     try {
       const rawDt = this.clock.getDelta();
-      const dt = isNaN(rawDt) || !isFinite(rawDt) ? 0.016 : Math.min(Math.max(0, rawDt), 0.1);
+      const dt = isNaN(rawDt) || !isFinite(rawDt) ? 0.016 : Math.min(Math.max(0, rawDt), 0.066);
 
       if (this.photoModeManager && this.photoModeManager.isActive) {
         this.photoModeManager.updateCamera();
@@ -7749,23 +7816,31 @@ export class GameEngine {
         this.updateMinimapSystem(0);
       }
 
-      if (this.container) {
-        const cw = this.container.clientWidth;
-        const ch = this.container.clientHeight;
-        if (cw > 0 && ch > 0) {
-          const currentAspect = cw / ch;
-          if (!isFinite(this.camera.aspect) || this.camera.aspect <= 0 || Math.abs(this.camera.aspect - currentAspect) > 0.005) {
-            this.camera.aspect = currentAspect;
-            this.camera.updateProjectionMatrix();
-            this.renderer.setSize(cw, ch, false);
-          }
-        }
+      // Follow active player ship with tight directional shadow frustum for razor-sharp shadows
+      if (this.mainDirLight && this.mainDirLight.castShadow && this.playerShipGroup && !juggernautCombatManager.isActive && !convoyDirector.isActive) {
+        this.mainDirLight.target.position.copy(this.playerShipGroup.position);
+        this.mainDirLight.position.copy(this.playerShipGroup.position).add(_shadowFollowOffset);
       }
 
-      this.renderer.render(this.scene, this.camera);
+      if (this.pipelineManager) {
+        this.pipelineManager.updateFrameMetrics(
+          dt,
+          rawDt * 1000,
+          Math.min(1, this.currentSpeed / 120),
+          this.isBoosting,
+          this.totalTimeElapsed
+        );
+        this.pipelineManager.render();
+      } else {
+        this.renderer.render(this.scene, this.camera);
+      }
     } catch (frameErr) {
       console.warn('[VOID-RIDER Engine] Transient frame anomaly caught and safely recovered:', frameErr);
     }
+
+    this.animFrameId = this.pipelineManager
+      ? this.pipelineManager.scheduleNextFrame(this.loop)
+      : requestAnimationFrame(this.loop);
   };
 
   private updateIntroCinematic(dt: number) {
@@ -8346,14 +8421,22 @@ export class GameEngine {
     const w = this.container.clientWidth || window.innerWidth || 1280;
     const h = this.container.clientHeight || window.innerHeight || 720;
     if (w <= 0 || h <= 0) return;
+    this.cachedWidth = w;
+    this.cachedHeight = h;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(w, h, false);
+    if (this.pipelineManager) {
+      this.pipelineManager.setSize(w, h);
+    } else {
+      this.renderer.setSize(w, h, false);
+    }
   };
 
   public destroy() {
     cancelAnimationFrame(this.animFrameId);
+    clearTimeout(this.animFrameId);
     window.removeEventListener('resize', this.onResize);
+    window.visualViewport?.removeEventListener('resize', this.onResize);
     if (this.resizeObserver) {
       this.resizeObserver.disconnect();
       this.resizeObserver = null;
@@ -8396,6 +8479,15 @@ export class GameEngine {
     }
     if (this.tacticalModules) {
       this.tacticalModules.dispose();
+    }
+    if (this.atmosphereSystem) {
+      this.scene.remove(this.atmosphereSystem.rootGroup);
+      this.atmosphereSystem.dispose();
+      this.atmosphereSystem = null;
+    }
+    if (this.pipelineManager) {
+      this.pipelineManager.dispose();
+      this.pipelineManager = null;
     }
     if (this.renderer.domElement && this.renderer.domElement.parentNode) {
       this.renderer.domElement.parentNode.removeChild(this.renderer.domElement);

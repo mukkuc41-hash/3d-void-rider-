@@ -793,11 +793,18 @@ export default function App() {
       }
     };
 
+    const handleBlur = () => {
+      keysPressed.current = {};
+      isRightMouseDown.current = false;
+      updateInputState();
+    };
+
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
     window.addEventListener('mousedown', handleMouseDown);
     window.addEventListener('mouseup', handleMouseUp);
     window.addEventListener('contextmenu', handleContextMenu);
+    window.addEventListener('blur', handleBlur);
 
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
@@ -805,8 +812,9 @@ export default function App() {
       window.removeEventListener('mousedown', handleMouseDown);
       window.removeEventListener('mouseup', handleMouseUp);
       window.removeEventListener('contextmenu', handleContextMenu);
+      window.removeEventListener('blur', handleBlur);
     };
-  }, [appState]);
+  }, [appState, isJuggernautCombatActive, isConvoyActive]);
 
   // 4. Local AI Race Completion Handler
   const handleRaceFinishedLocally = (finalTime: number) => {
@@ -1339,7 +1347,7 @@ export default function App() {
   };
 
   return (
-    <div className="relative w-screen h-screen bg-[#030712] overflow-hidden select-none">
+    <div className="relative w-full h-dvh bg-[#030712] overflow-hidden select-none">
       {/* 3D Three.js WebGL Canvas Stage */}
       <div ref={containerRef} className="absolute inset-0 w-full h-full" />
 

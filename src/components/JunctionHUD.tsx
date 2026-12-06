@@ -8,11 +8,11 @@ import {
   AlertTriangle,
   CheckCircle2,
   Sparkles,
-  Timer,
   Lock,
 } from 'lucide-react';
 import { ActiveJunctionTelemetry, BranchRouteDirection, BranchRouteConfig } from '../game/junctionSystem';
 import { sound } from '../game/audio';
+import { useViewportFrame } from '../hooks/useViewportFrame';
 
 interface JunctionHUDProps {
   telemetry: ActiveJunctionTelemetry | null;
@@ -25,13 +25,13 @@ export const JunctionHUD: React.FC<JunctionHUDProps> = ({
   onSelectRoute,
   onCommitRoute,
 }) => {
+  const frame = useViewportFrame();
   if (!telemetry || telemetry.status === 'PASSED') return null;
 
   const isApproaching = telemetry.status === 'APPROACHING' || telemetry.isApproaching;
   const isFinalCollapseFork = telemetry.junctionId === 'final_collapse_tower_access';
   const selectedRoute = telemetry.availableRoutes.find(r => r.id === telemetry.selectedRouteId);
 
-  // If in branch, show current route progress bar
   if (telemetry.playerInBranch) {
     const currentRoute = selectedRoute || telemetry.availableRoutes[0];
     const progressPct = Math.round((telemetry.branchProgress || telemetry.progressInRoute || 0) * 100);
@@ -41,27 +41,21 @@ export const JunctionHUD: React.FC<JunctionHUDProps> = ({
         id="junction-branch-progress"
         className="fixed top-28 sm:top-32 left-1/2 -translate-x-1/2 z-40 pointer-events-none select-none flex flex-col items-center max-w-sm w-full px-4"
       >
-        <div className="w-full bg-slate-950/90 backdrop-blur-md border border-cyan-500/60 rounded-xl px-4 py-2.5 shadow-[0_0_30px_rgba(0,240,255,0.4)] flex items-center gap-3">
-          <div className="w-3 h-3 rounded-full bg-cyan-400 animate-ping" />
+        <div className="w-full vr-panel vr-cut-md px-4 py-2.5 flex items-center gap-3">
+          <GitBranch className="w-4 h-4 text-cyan-400 shrink-0" />
           <div className="flex flex-col flex-1 min-w-0">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-mono tracking-widest text-cyan-400 uppercase font-bold truncate">
-                BRANCH ROUTE ACTIVE
-              </span>
-              <span className="text-[9px] font-mono uppercase font-black px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 truncate">
-                {currentRoute?.name || 'ALTERNATE PATH'}
-              </span>
+            <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+              <span className="text-cyan-300 font-bold truncate">Branch Route</span>
+              <span className="text-slate-200 font-semibold truncate">{currentRoute?.name || 'Alternate Path'}</span>
             </div>
-            <div className="w-full h-2 bg-slate-900/90 rounded-full overflow-hidden mt-1.5 border border-cyan-900/50">
+            <div className="w-full h-1.5 bg-slate-900 overflow-hidden mt-1.5">
               <div
-                className="h-full bg-gradient-to-r from-cyan-400 via-fuchsia-500 to-amber-400 transition-all duration-75 shadow-[0_0_10px_#00f0ff]"
+                className="h-full bg-gradient-to-r from-cyan-400 via-sky-400 to-amber-400 transition-all duration-75"
                 style={{ width: `${progressPct}%` }}
               />
             </div>
           </div>
-          <span className="text-sm font-mono font-bold text-white ml-1">
-            {progressPct}%
-          </span>
+          <span className="text-sm font-mono font-bold text-white tabular-nums">{progressPct}%</span>
         </div>
       </div>
     );
@@ -70,40 +64,39 @@ export const JunctionHUD: React.FC<JunctionHUDProps> = ({
   const getDirectionIcon = (dir: BranchRouteDirection) => {
     switch (dir) {
       case 'LEFT':
-        return <ArrowLeft className="w-5 h-5 sm:w-6 sm:h-6" />;
+        return <ArrowLeft className="w-5 h-5" />;
       case 'RIGHT':
-        return <ArrowRight className="w-5 h-5 sm:w-6 sm:h-6" />;
+        return <ArrowRight className="w-5 h-5" />;
       case 'SHORTCUT':
-        return <Sparkles className="w-5 h-5 sm:w-6 sm:h-6" />;
+        return <Sparkles className="w-5 h-5" />;
       case 'CENTER':
       default:
-        return <ArrowUp className="w-5 h-5 sm:w-6 sm:h-6" />;
+        return <ArrowUp className="w-5 h-5" />;
     }
   };
 
   const getDirectionKeyPrompt = (dir: BranchRouteDirection) => {
     switch (dir) {
       case 'LEFT':
-        return 'A / ←';
+        return 'A / Left';
       case 'RIGHT':
-        return 'D / →';
       case 'SHORTCUT':
-        return 'D / →';
+        return 'D / Right';
       case 'CENTER':
       default:
-        return 'W / ↑';
+        return 'W / Up';
     }
   };
 
   const getRiskBadge = (risk: string) => {
     switch (risk) {
       case 'LOW':
-        return { label: 'LOW RISK', color: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40' };
+        return { label: 'Low Risk', color: 'text-emerald-300' };
       case 'HIGH':
-        return { label: 'HIGH RISK', color: 'bg-rose-500/20 text-rose-400 border-rose-500/40' };
+        return { label: 'High Risk', color: 'text-rose-300' };
       case 'MEDIUM':
       default:
-        return { label: 'MED RISK', color: 'bg-amber-500/20 text-amber-400 border-amber-500/40' };
+        return { label: 'Medium Risk', color: 'text-amber-300' };
     }
   };
 
@@ -111,40 +104,28 @@ export const JunctionHUD: React.FC<JunctionHUDProps> = ({
     if (isShortcut || dir === 'SHORTCUT') {
       return {
         border: 'border-amber-400',
-        glow: 'shadow-[0_0_30px_rgba(245,158,11,0.5)]',
-        bg: 'bg-amber-950/85',
-        activeBg: 'bg-amber-500 text-slate-950',
+        activeBg: 'bg-amber-950/90',
         text: 'text-amber-300',
-        neon: '#f59e0b',
       };
     }
     if (dir === 'LEFT') {
       return {
         border: 'border-cyan-400',
-        glow: 'shadow-[0_0_30px_rgba(0,240,255,0.5)]',
-        bg: 'bg-cyan-950/85',
-        activeBg: 'bg-cyan-500 text-slate-950',
+        activeBg: 'bg-cyan-950/90',
         text: 'text-cyan-300',
-        neon: '#00f0ff',
       };
     }
     if (dir === 'RIGHT') {
       return {
         border: 'border-fuchsia-400',
-        glow: 'shadow-[0_0_30px_rgba(217,70,239,0.5)]',
-        bg: 'bg-fuchsia-950/85',
-        activeBg: 'bg-fuchsia-500 text-slate-950',
+        activeBg: 'bg-fuchsia-950/90',
         text: 'text-fuchsia-300',
-        neon: '#d946ef',
       };
     }
     return {
       border: 'border-sky-400',
-      glow: 'shadow-[0_0_30px_rgba(56,189,248,0.5)]',
-      bg: 'bg-sky-950/85',
-      activeBg: 'bg-sky-500 text-slate-950',
+      activeBg: 'bg-sky-950/90',
       text: 'text-sky-300',
-      neon: '#38bdf8',
     };
   };
 
@@ -167,12 +148,9 @@ export const JunctionHUD: React.FC<JunctionHUDProps> = ({
   };
 
   const distanceM = Math.round(telemetry.distanceToJunction ?? telemetry.distanceToJunctionMeters ?? 0);
-  const decisionSec = (telemetry.timeRemainingSec ?? 3).toFixed(1);
 
-  // Check which direction is currently selected
   const isLeftSelected =
-    telemetry.selectedRouteDirection === 'LEFT' ||
-    selectedRoute?.direction === 'LEFT';
+    telemetry.selectedRouteDirection === 'LEFT' || selectedRoute?.direction === 'LEFT';
   const isCenterSelected =
     telemetry.selectedRouteDirection === 'CENTER' ||
     selectedRoute?.direction === 'CENTER' ||
@@ -187,54 +165,56 @@ export const JunctionHUD: React.FC<JunctionHUDProps> = ({
     selectedRoute?.id === 'bh10_haven_route' ||
     selectedRoute?.id === 'bh10_haven04_route';
 
+  const verticalAnchorClass = frame.isCompactHeight
+    ? 'top-14 sm:top-16'
+    : frame.isNarrow
+    ? 'bottom-52'
+    : 'bottom-44 sm:bottom-36';
+
   return (
     <div
       id="junction-switching-hud"
-      className="fixed inset-x-0 bottom-36 sm:bottom-32 z-40 flex flex-col items-center select-none px-2 sm:px-4 pointer-events-auto"
+      className={`fixed inset-x-0 ${verticalAnchorClass} z-40 flex flex-col items-center select-none px-2 sm:px-4 pointer-events-none max-h-[55dvh] overflow-y-auto vr-scroll`}
     >
-      {/* Top Banner Alert & Junction Distance Telemetry */}
-      <div className="flex flex-col items-center mb-2">
-        <div className="bg-slate-950/95 backdrop-blur-md border-2 border-cyan-400/90 rounded-2xl px-5 sm:px-7 py-2 shadow-[0_0_35px_rgba(0,240,255,0.45)] flex items-center gap-3">
-          <GitBranch className="w-5 h-5 text-cyan-400 animate-pulse flex-shrink-0" />
-          <div className="flex flex-col items-center text-center">
-            <span className="text-xs sm:text-sm font-ui font-black tracking-widest text-cyan-300 uppercase">
-              {isFinalCollapseFork ? 'JUNCTION APPROACH' : (isApproaching ? 'APPROACHING JUNCTION' : 'JUNCTION ZONE ACTIVE')}
-            </span>
-            <div className="flex items-center gap-2 text-xs font-mono font-bold text-white mt-0.5">
-              <span>
-                DISTANCE TO JUNCTION: <strong className="text-cyan-400 font-extrabold">{distanceM}m</strong>
+      {/* Top Junction Alert Banner */}
+      <div className="flex flex-col items-center mb-1.5 pointer-events-auto">
+        <div className={`vr-bevel-frame vr-cut-md`}>
+          <div className={`vr-bevel-inner vr-cut-md ${frame.isCompactHeight || frame.isUltraNarrow ? 'px-3 py-1.5' : 'px-5 py-2'} flex items-center gap-2.5`}>
+            <GitBranch className="w-4 h-4 text-cyan-400 shrink-0" />
+            <div className="flex items-center gap-2.5 text-xs sm:text-sm font-ui font-bold text-white">
+              <span className="text-cyan-300">
+                {isFinalCollapseFork ? 'Junction Approach' : isApproaching ? 'Approaching Junction' : 'Junction Active'}
               </span>
+              <span aria-hidden="true" className="text-slate-600">·</span>
+              <span className="font-mono tabular-nums text-cyan-200">{distanceM}m</span>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Immediate Route Selection Feedback Banner */}
+      {/* Route Selection Feedback Banner */}
       {(telemetry.selectedRouteDirection || telemetry.statusMessage) && (
-        <div
-          id="junction-route-feedback-banner"
-          className="mb-2 transition-all duration-200"
-        >
-          <div className="bg-slate-950/95 backdrop-blur-md border-2 border-cyan-400 rounded-xl px-4 py-1.5 shadow-[0_0_25px_rgba(0,240,255,0.6)] flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-cyan-400 animate-bounce flex-shrink-0" />
-            <span className="text-xs sm:text-sm font-mono font-black uppercase tracking-wider text-white">
+        <div id="junction-route-feedback-banner" className="mb-2">
+          <div className="vr-panel vr-cut-sm px-4 py-1.5 flex items-center gap-2 border-cyan-400/70">
+            <CheckCircle2 className="w-4 h-4 text-cyan-400 shrink-0" />
+            <span className="text-xs font-mono font-bold text-white">
               {isFinalCollapseFork ? (
                 telemetry.selectedRouteDirection === 'LEFT'
-                  ? 'ROUTE SELECTED: ORBITAL LAUNCHER'
+                  ? 'Route Selected: Orbital Launcher'
                   : telemetry.selectedRouteDirection === 'RIGHT'
-                  ? 'ROUTE SELECTED: EMERGENCY ESCAPE'
+                  ? 'Route Selected: Emergency Escape'
                   : telemetry.selectedRouteDirection === 'CENTER'
-                  ? 'ROUTE SELECTED: GRAVITY SLINGSHOT'
+                  ? 'Route Selected: Wormhole Escape'
                   : isShortcutSelected
-                  ? 'ROUTE SELECTED: ROUTE 04 // HAVEN-04 SHIELDED PARKING'
-                  : `ROUTE SELECTED: ${telemetry.selectedRouteDirection}`
+                  ? 'Route Selected: Route 04 · Haven-04 Shielded Parking'
+                  : `Route Selected: ${telemetry.selectedRouteDirection}`
               ) : (
                 <>
-                  ROUTE ACTIVE:{' '}
-                  <span className="text-cyan-300 font-extrabold">
+                  Active Route:{' '}
+                  <span className="text-cyan-300">
                     {telemetry.selectedRouteDirection === 'SHORTCUT'
-                      ? 'SHORTCUT (RIGHT)'
-                      : (telemetry.selectedRouteDirection || 'CENTER')}
+                      ? 'Shortcut (Right)'
+                      : telemetry.selectedRouteDirection || 'Center'}
                   </span>
                   {selectedRoute ? ` — ${selectedRoute.name}` : ''}
                 </>
@@ -244,208 +224,233 @@ export const JunctionHUD: React.FC<JunctionHUDProps> = ({
         </div>
       )}
 
-      {/* FINAL COLLAPSE: one common start -> four separate terminal ends. */}
+      {/* Final Collapse Four-Route Controller vs Standard 3-Route Strip */}
       {isFinalCollapseFork ? (
         <>
-        <div id="final-collapse-four-route-arrow-controller" className="w-full max-w-4xl flex items-stretch justify-center gap-1.5 sm:gap-2 mb-2 px-1">
-          <button type="button" onClick={(e) => handleSelect('LEFT', e)} aria-label="Select Route 1 Orbital Launcher" className={`flex-1 min-h-16 sm:min-h-20 py-2.5 px-2 rounded-2xl border-2 font-ui font-black text-[9px] sm:text-xs tracking-wider uppercase flex items-center justify-center gap-1 cursor-pointer transition-all duration-150 active:scale-95 shadow-lg ${isLeftSelected ? 'bg-cyan-500 text-slate-950 border-cyan-200 ring-2 ring-white' : 'bg-slate-950/95 text-cyan-300 border-cyan-400/70'}`}>
-            <ArrowLeft className="w-5 h-5 sm:w-7 sm:h-7 stroke-[3]" />
-            <span className="flex flex-col items-start"><span className="opacity-80 text-[8px] sm:text-[9.5px]">ROUTE 01</span><span>ORBITAL</span><span>LAUNCHER</span></span>
-          </button>
-          <button type="button" onClick={(e) => handleSelect('CENTER', e)} aria-label="Select Route 3 Wormhole Escape" className={`flex-1 min-h-16 sm:min-h-20 py-2.5 px-2 rounded-2xl border-2 font-ui font-black text-[9px] sm:text-xs tracking-wider uppercase flex items-center justify-center gap-1 cursor-pointer transition-all duration-150 active:scale-95 shadow-lg ${isCenterSelected ? 'bg-violet-500 text-slate-950 border-violet-200 ring-2 ring-white' : 'bg-slate-950/95 text-violet-300 border-violet-400/70'}`}>
-            <span className="flex flex-col items-center"><span className="opacity-80 text-[8px] sm:text-[9.5px]">ROUTE 03</span><span>WORMHOLE</span><span>ESCAPE</span></span>
-            <span className="text-base sm:text-lg">↕</span>
-          </button>
-          <button type="button" onClick={(e) => handleSelect('RIGHT', e)} aria-label="Select Route 2 Emergency Escape" className={`flex-1 min-h-16 sm:min-h-20 py-2.5 px-2 rounded-2xl border-2 font-ui font-black text-[9px] sm:text-xs tracking-wider uppercase flex items-center justify-center gap-1 cursor-pointer transition-all duration-150 active:scale-95 shadow-lg ${isRightSelected ? 'bg-fuchsia-500 text-slate-950 border-fuchsia-200 ring-2 ring-white' : 'bg-slate-950/95 text-fuchsia-300 border-fuchsia-400/70'}`}>
-            <span className="flex flex-col items-end"><span className="opacity-80 text-[8px] sm:text-[9.5px]">ROUTE 02</span><span>EMERGENCY</span><span>ESCAPE</span></span>
-            <ArrowRight className="w-5 h-5 sm:w-7 sm:h-7 stroke-[3]" />
-          </button>
-          <button type="button" onClick={(e) => handleSelect('SHORTCUT', e)} aria-label="Select Route 4 Haven-04 Safe Zone" className={`flex-1 min-h-16 sm:min-h-20 py-2.5 px-2 rounded-2xl border-2 font-ui font-black text-[9px] sm:text-xs tracking-wider uppercase flex items-center justify-center gap-1 cursor-pointer transition-all duration-150 active:scale-95 shadow-lg ${isShortcutSelected ? 'bg-sky-500 text-slate-950 border-sky-200 ring-2 ring-white' : 'bg-slate-950/95 text-sky-300 border-sky-400/70'}`}>
-            <span className="flex flex-col items-center"><span className="opacity-80 text-[8px] sm:text-[9.5px]">ROUTE 04</span><span>HAVEN-04</span><span>PARKING</span></span>
-            <span className="text-base sm:text-lg">↓</span>
-          </button>
-        </div>
-        <div className="text-[9px] sm:text-xs font-mono font-bold tracking-widest text-slate-300 bg-black/80 border border-slate-700/80 px-3 py-1 rounded-full mb-1">
-          A / LEFT = R01 &nbsp;•&nbsp; W / UP = R03 &nbsp;•&nbsp; D / RIGHT = R02 &nbsp;•&nbsp; S / DOWN = R04 (HAVEN-04)
-        </div>
-      </>
+          <div
+            id="final-collapse-four-route-arrow-controller"
+            className="w-full max-w-4xl flex flex-wrap sm:flex-nowrap items-stretch justify-center gap-1.5 sm:gap-2 mb-1.5 px-1 pointer-events-auto"
+          >
+            <button
+              type="button"
+              onClick={e => handleSelect('LEFT', e)}
+              aria-label="Select Route 1 Orbital Launcher"
+              className={`flex-1 min-w-[44%] sm:min-w-0 ${frame.isCompactHeight ? 'min-h-[44px] py-1.5' : 'min-h-[56px] sm:min-h-[68px] py-2'} px-2.5 vr-cut-md border font-ui font-bold text-[10px] sm:text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors active:scale-95 ${
+                isLeftSelected
+                  ? 'bg-cyan-400 text-[#020611] border-white'
+                  : 'vr-panel text-cyan-200 border-cyan-400/60 hover:border-cyan-300'
+              }`}
+            >
+              <ArrowLeft className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+              <span className="flex flex-col items-start leading-tight">
+                <span className="opacity-75 text-[9px] font-mono">Route 01</span>
+                <span>Orbital Launcher</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={e => handleSelect('CENTER', e)}
+              aria-label="Select Route 3 Wormhole Escape"
+              className={`flex-1 min-w-[44%] sm:min-w-0 ${frame.isCompactHeight ? 'min-h-[44px] py-1.5' : 'min-h-[56px] sm:min-h-[68px] py-2'} px-2.5 vr-cut-md border font-ui font-bold text-[10px] sm:text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors active:scale-95 ${
+                isCenterSelected
+                  ? 'bg-purple-400 text-[#020611] border-white'
+                  : 'vr-panel-violet text-purple-200 border-purple-400/60 hover:border-purple-300'
+              }`}
+            >
+              <span className="flex flex-col items-start leading-tight">
+                <span className="opacity-75 text-[9px] font-mono">Route 03</span>
+                <span>Wormhole Escape</span>
+              </span>
+              <ArrowUp className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={e => handleSelect('RIGHT', e)}
+              aria-label="Select Route 2 Emergency Escape"
+              className={`flex-1 min-w-[44%] sm:min-w-0 ${frame.isCompactHeight ? 'min-h-[44px] py-1.5' : 'min-h-[56px] sm:min-h-[68px] py-2'} px-2.5 vr-cut-md border font-ui font-bold text-[10px] sm:text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors active:scale-95 ${
+                isRightSelected
+                  ? 'bg-fuchsia-400 text-[#020611] border-white'
+                  : 'vr-panel text-fuchsia-200 border-fuchsia-400/60 hover:border-fuchsia-300'
+              }`}
+            >
+              <span className="flex flex-col items-end leading-tight">
+                <span className="opacity-75 text-[9px] font-mono">Route 02</span>
+                <span>Emergency Escape</span>
+              </span>
+              <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={e => handleSelect('SHORTCUT', e)}
+              aria-label="Select Route 4 Haven-04 Safe Zone"
+              className={`flex-1 min-w-[44%] sm:min-w-0 ${frame.isCompactHeight ? 'min-h-[44px] py-1.5' : 'min-h-[56px] sm:min-h-[68px] py-2'} px-2.5 vr-cut-md border font-ui font-bold text-[10px] sm:text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors active:scale-95 ${
+                isShortcutSelected
+                  ? 'bg-emerald-400 text-[#020611] border-white'
+                  : 'vr-panel-teal text-emerald-200 border-emerald-400/60 hover:border-emerald-300'
+              }`}
+            >
+              <span className="flex flex-col items-start leading-tight">
+                <span className="opacity-75 text-[9px] font-mono">Route 04</span>
+                <span>Haven-04 Parking</span>
+              </span>
+            </button>
+          </div>
+          {!frame.isCompactHeight && (
+            <div className="hidden md:block text-[10px] font-mono text-slate-300 vr-panel vr-cut-sm px-3 py-1 mb-1">
+              A / Left = R01 · W / Up = R03 · D / Right = R02 · S / Down = R04 (Haven-04)
+            </div>
+          )}
+        </>
       ) : (
         <div
           id="dedicated-route-selection-strip"
-          className="w-full max-w-xl flex items-center justify-center gap-2 mb-2 px-1"
+          className="w-full max-w-xl flex items-center justify-center gap-1.5 sm:gap-2 mb-1.5 px-1 pointer-events-auto"
         >
-          {/* Dedicated LEFT button */}
           <button
             id="btn-route-select-left"
             type="button"
-            onClick={(e) => handleSelect('LEFT', e)}
-            className={`flex-1 py-2.5 sm:py-3 px-2 sm:px-4 rounded-xl border-2 font-ui font-black text-xs sm:text-sm tracking-wider uppercase flex items-center justify-center gap-2 cursor-pointer transition-all duration-150 active:scale-95 shadow-lg ${
+            onClick={e => handleSelect('LEFT', e)}
+            className={`flex-1 min-h-[44px] py-2 px-2 sm:px-4 vr-cut-sm border font-ui font-bold text-xs tracking-wider flex items-center justify-center gap-1.5 cursor-pointer transition-colors active:scale-95 whitespace-nowrap ${
               isLeftSelected
-                ? 'bg-cyan-500 text-slate-950 border-cyan-300 shadow-[0_0_25px_rgba(0,240,255,0.7)] scale-[1.02] ring-2 ring-white'
-                : 'bg-slate-950/90 text-cyan-300 border-cyan-500/40 hover:border-cyan-400 hover:bg-cyan-950/50'
+                ? 'bg-cyan-400 text-[#020611] border-white'
+                : 'vr-panel text-cyan-200 border-cyan-400/50 hover:border-cyan-300'
             }`}
           >
-            <ArrowLeft className="w-4 h-4 stroke-[3]" />
-            <span>LEFT</span>
-            <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${isLeftSelected ? 'bg-slate-950/30 text-slate-950' : 'bg-slate-900 text-slate-400'}`}>A</span>
+            <ArrowLeft className="w-4 h-4 shrink-0" />
+            <span>Left</span>
+            <span className="text-[10px] font-mono opacity-75">A</span>
           </button>
 
-          {/* Dedicated CENTER button */}
           <button
             id="btn-route-select-center"
             type="button"
-            onClick={(e) => handleSelect('CENTER', e)}
-            className={`flex-1 py-2.5 sm:py-3 px-2 sm:px-4 rounded-xl border-2 font-ui font-black text-xs sm:text-sm tracking-wider uppercase flex items-center justify-center gap-2 cursor-pointer transition-all duration-150 active:scale-95 shadow-lg ${
+            onClick={e => handleSelect('CENTER', e)}
+            className={`flex-1 min-h-[44px] py-2 px-2 sm:px-4 vr-cut-sm border font-ui font-bold text-xs tracking-wider flex items-center justify-center gap-1.5 cursor-pointer transition-colors active:scale-95 whitespace-nowrap ${
               isCenterSelected
-                ? 'bg-sky-500 text-slate-950 border-sky-300 shadow-[0_0_25px_rgba(56,189,248,0.7)] scale-[1.02] ring-2 ring-white'
-                : 'bg-slate-950/90 text-sky-300 border-sky-500/40 hover:border-sky-400 hover:bg-sky-950/50'
+                ? 'bg-sky-400 text-[#020611] border-white'
+                : 'vr-panel text-sky-200 border-sky-400/50 hover:border-sky-300'
             }`}
           >
-            <ArrowUp className="w-4 h-4 stroke-[3]" />
-            <span>CENTER</span>
-            <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${isCenterSelected ? 'bg-slate-950/30 text-slate-950' : 'bg-slate-900 text-slate-400'}`}>W</span>
+            <ArrowUp className="w-4 h-4 shrink-0" />
+            <span>Center</span>
+            <span className="text-[10px] font-mono opacity-75">W</span>
           </button>
 
-          {/* Dedicated RIGHT button */}
           <button
             id="btn-route-select-right"
             type="button"
-            onClick={(e) => handleSelect('RIGHT', e)}
-            className={`flex-1 py-2.5 sm:py-3 px-2 sm:px-4 rounded-xl border-2 font-ui font-black text-xs sm:text-sm tracking-wider uppercase flex items-center justify-center gap-2 cursor-pointer transition-all duration-150 active:scale-95 shadow-lg ${
+            onClick={e => handleSelect('RIGHT', e)}
+            className={`flex-1 min-h-[44px] py-2 px-2 sm:px-4 vr-cut-sm border font-ui font-bold text-xs tracking-wider flex items-center justify-center gap-1.5 cursor-pointer transition-colors active:scale-95 whitespace-nowrap ${
               isRightSelected
-                ? 'bg-fuchsia-500 text-slate-950 border-fuchsia-300 shadow-[0_0_25px_rgba(217,70,239,0.7)] scale-[1.02] ring-2 ring-white'
-                : 'bg-slate-950/90 text-fuchsia-300 border-fuchsia-500/40 hover:border-fuchsia-400 hover:bg-fuchsia-950/50'
+                ? 'bg-fuchsia-400 text-[#020611] border-white'
+                : 'vr-panel text-fuchsia-200 border-fuchsia-400/50 hover:border-fuchsia-300'
             }`}
           >
-            <span>RIGHT</span>
-            <ArrowRight className="w-4 h-4 stroke-[3]" />
-            <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${isRightSelected ? 'bg-slate-950/30 text-slate-950' : 'bg-slate-900 text-slate-400'}`}>D</span>
+            <span>Right</span>
+            <ArrowRight className="w-4 h-4 shrink-0" />
+            <span className="text-[10px] font-mono opacity-75">D</span>
           </button>
 
-          {/* Dedicated LOCK/CONFIRM button */}
           <button
             id="btn-route-confirm-lock"
             type="button"
             onClick={handleCommit}
-            className="py-2.5 sm:py-3 px-3 sm:px-4 rounded-xl border-2 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-ui font-black text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer shadow-[0_0_20px_rgba(245,158,11,0.5)] active:scale-95 transition-all"
+            className="min-h-[44px] py-2 px-3 sm:px-4 vr-cut-sm border border-amber-300 bg-gradient-to-r from-amber-400 to-orange-500 text-[#020611] font-ui font-black text-xs tracking-wider flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
           >
-            <Lock className="w-3.5 h-3.5 fill-slate-950" />
-            <span className="hidden sm:inline">LOCK</span>
-            <span className="text-[10px] font-mono bg-slate-950/30 px-1 py-0.5 rounded text-slate-950 font-bold">E</span>
+            <Lock className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline">Lock</span>
+            <span className="text-[10px] font-mono opacity-80">E</span>
           </button>
         </div>
       )}
 
-      {/* Full Detailed Route Choice Cards */}
-      <div className="flex items-stretch justify-center gap-2 sm:gap-3 max-w-3xl w-full">
-        {telemetry.availableRoutes.map((route: BranchRouteConfig) => {
-          const isSelected = route.id === telemetry.selectedRouteId;
-          const theme = getRouteTheme(route.direction, route.isShortcut || !!route.hasShortcut);
-          const isFinalCollapseTerminal = route.id.startsWith('bh10_');
-          const riskInfo = getRiskBadge(route.riskLevel || 'MEDIUM');
-          const boostPads =
-            route.boostPadCount ??
-            (route.boostPadFractions?.length || (route.hasBoostPads ? 2 : 0));
-          const obstacles =
-            route.obstacleCount ??
-            (route.obstacleFractions?.length || (route.hasObstacles ? 2 : 0));
+      {/* Detailed Route Choice Cards */}
+      {!frame.isUltraShort && (
+        <div className="flex items-stretch justify-center gap-1.5 sm:gap-2.5 max-w-3xl w-full pointer-events-auto">
+          {telemetry.availableRoutes.map((route: BranchRouteConfig) => {
+            const isSelected = route.id === telemetry.selectedRouteId;
+            const theme = getRouteTheme(route.direction, route.isShortcut || !!route.hasShortcut);
+            const isFinalCollapseTerminal = route.id.startsWith('bh10_');
+            const riskInfo = getRiskBadge(route.riskLevel || 'MEDIUM');
+            const boostPads =
+              route.boostPadCount ??
+              (route.boostPadFractions?.length || (route.hasBoostPads ? 2 : 0));
+            const obstacles =
+              route.obstacleCount ??
+              (route.obstacleFractions?.length || (route.hasObstacles ? 2 : 0));
 
-          // Estimated length delta
-          const isShort = route.lengthMultiplier < 0.98;
-          const lengthDeltaText = isShort
-            ? `-${Math.round((1 - route.lengthMultiplier) * 100)}% DIST`
-            : route.lengthMultiplier > 1.02
-            ? `+${Math.round((route.lengthMultiplier - 1) * 100)}% BOOST`
-            : 'CENTER HIGHWAY';
+            const isShort = route.lengthMultiplier < 0.98;
+            const lengthDeltaText = isShort
+              ? `-${Math.round((1 - route.lengthMultiplier) * 100)}% Dist`
+              : route.lengthMultiplier > 1.02
+              ? `+${Math.round((route.lengthMultiplier - 1) * 100)}% Boost`
+              : 'Center Lane';
 
-          return (
-            <button
-              key={route.id}
-              id={`junction-route-btn-${route.id}`}
-              type="button"
-              onPointerDown={(e) => handleSelect(route.direction, e)}
-              onClick={(e) => handleSelect(route.direction, e)}
-              className={`relative flex-1 rounded-2xl border-2 p-2 sm:p-3 transition-all duration-150 cursor-pointer flex flex-col items-center backdrop-blur-xl active:scale-95 ${
-                isSelected
-                  ? `${theme.border} ${theme.bg} ${theme.glow} ring-2 ring-white scale-[1.02] z-10`
-                  : 'border-slate-800 bg-slate-950/85 opacity-85 hover:opacity-100 hover:border-slate-600'
-              }`}
-            >
-              {/* Selected Badge */}
-              {isSelected && (
-                <div className="absolute -top-2.5 bg-cyan-400 text-slate-950 text-[8px] sm:text-[9px] font-mono font-black uppercase px-2 py-0.5 rounded-full shadow-[0_0_12px_#00f0ff] flex items-center gap-1">
-                  <CheckCircle2 className="w-2.5 h-2.5" />
-                  ACTIVE
+            return (
+              <button
+                key={route.id}
+                id={`junction-route-btn-${route.id}`}
+                type="button"
+                onPointerDown={e => handleSelect(route.direction, e)}
+                onClick={e => handleSelect(route.direction, e)}
+                className={`relative flex-1 vr-cut-md border p-2.5 transition-colors duration-150 cursor-pointer flex flex-col items-start text-left active:scale-95 ${
+                  isSelected
+                    ? `${theme.border} ${theme.activeBg}`
+                    : 'vr-panel border-white/15 opacity-90 hover:opacity-100 hover:border-cyan-400/60'
+                }`}
+              >
+                <div className="flex items-center justify-between w-full mb-1">
+                  <div className={`p-1 vr-cut-sm border ${theme.border} ${theme.text}`}>
+                    {getDirectionIcon(route.direction)}
+                  </div>
+                  <span className="text-[10px] font-mono text-slate-300">
+                    {getDirectionKeyPrompt(route.direction)}
+                  </span>
                 </div>
-              )}
 
-              {/* Shortcut Tag */}
-              {(route.isShortcut || route.hasShortcut) && (
-                <div className="absolute -top-2.5 right-2 bg-amber-400 text-slate-950 text-[8px] font-mono font-black uppercase px-2 py-0.5 rounded-full shadow-[0_0_12px_#f59e0b] flex items-center gap-0.5">
-                  <Sparkles className="w-2.5 h-2.5" />
-                  SHORTCUT
-                </div>
-              )}
-
-              {/* Header: Arrow Icon & Prompts */}
-              <div className="flex items-center justify-between w-full mb-1">
-                <div className={`p-1 sm:p-1.5 rounded-lg border ${theme.border} ${theme.bg} ${theme.text}`}>
-                  {getDirectionIcon(route.direction)}
-                </div>
-                <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-900/90 text-slate-300 border border-slate-700">
-                  {getDirectionKeyPrompt(route.direction)}
-                </span>
-              </div>
-
-              {/* Route Name & Metadata */}
-              <div className="w-full text-left mt-0.5">
-                <span className="text-[11px] sm:text-xs font-ui font-black uppercase tracking-wider text-white truncate block">
+                <span className="text-xs font-ui font-bold text-white truncate w-full">
                   {route.name}
                 </span>
 
-                {/* Tactical Badges */}
-                <div className="flex flex-wrap items-center gap-1 mt-1">
-                  <span
-                    className={`text-[8px] font-mono font-bold uppercase px-1 py-0.2 rounded border ${
-                      isFinalCollapseTerminal
-                        ? 'bg-fuchsia-500/15 text-fuchsia-200 border-fuchsia-400/40'
-                        : riskInfo.color
-                    }`}
-                  >
-                    {isFinalCollapseTerminal ? 'DYNAMIC HAZARDS' : riskInfo.label}
+                <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10px] font-mono">
+                  <span className={isFinalCollapseTerminal ? 'text-fuchsia-200' : riskInfo.color}>
+                    {isFinalCollapseTerminal ? 'Dynamic Hazards' : riskInfo.label}
                   </span>
-                  <span
-                    className={`text-[8px] font-mono font-bold uppercase px-1 py-0.2 rounded border ${
-                      isShort
-                        ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                        : 'bg-slate-800 text-slate-300 border-slate-700'
-                    }`}
-                  >
+                  <span aria-hidden="true" className="text-slate-600">·</span>
+                  <span className={isShort ? 'text-amber-300' : 'text-slate-300'}>
                     {lengthDeltaText}
                   </span>
                   {boostPads > 0 && (
-                    <span className="text-[8px] font-mono text-cyan-400 flex items-center gap-0.5">
-                      <Zap className="w-2.5 h-2.5" />
-                      {boostPads}
-                    </span>
+                    <>
+                      <span aria-hidden="true" className="text-slate-600">·</span>
+                      <span className="text-cyan-300 inline-flex items-center gap-0.5">
+                        <Zap className="w-3 h-3" />
+                        {boostPads}
+                      </span>
+                    </>
                   )}
                   {obstacles > 0 && (
-                    <span className="text-[8px] font-mono text-rose-400 flex items-center gap-0.5">
-                      <AlertTriangle className="w-2.5 h-2.5" />
-                      {obstacles}
-                    </span>
+                    <>
+                      <span aria-hidden="true" className="text-slate-600">·</span>
+                      <span className="text-rose-300 inline-flex items-center gap-0.5">
+                        <AlertTriangle className="w-3 h-3" />
+                        {obstacles}
+                      </span>
+                    </>
                   )}
                 </div>
-              </div>
 
-              {/* Detail Preview Description */}
-              <p className="text-[8px] sm:text-[9px] text-slate-400 mt-1 line-clamp-1 w-full text-left font-mono">
-                {route.subtitle || route.detail}
-              </p>
-            </button>
-          );
-        })}
-      </div>
+                <p className="text-[10px] text-slate-400 mt-1 line-clamp-1 w-full font-mono">
+                  {route.subtitle || route.detail}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };

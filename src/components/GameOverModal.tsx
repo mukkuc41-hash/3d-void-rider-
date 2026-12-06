@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, RotateCcw, Home, Trophy, Zap, Gauge, Clock, ShieldAlert } from 'lucide-react';
+import { RotateCcw, Home, Trophy, Zap, Gauge, Clock, ShieldAlert } from 'lucide-react';
 import { RunStats } from '../types';
 
 interface GameOverModalProps {
@@ -16,58 +16,59 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   if (!stats) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/90 backdrop-blur-lg animate-fadeIn select-none">
-      <div className="relative w-full max-w-lg bg-slate-950/95 border-2 border-rose-500/50 rounded-3xl p-6 sm:p-8 shadow-[0_0_60px_rgba(244,63,94,0.3)] flex flex-col items-center text-center">
-        {/* Pulsing Warning Icon */}
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#020611]/90 backdrop-blur-lg animate-fadeIn select-none">
+      <div className="relative w-full max-w-lg vr-panel-crimson vr-cut-lg p-6 sm:p-8 shadow-[0_24px_70px_rgba(239,68,68,0.28)] flex flex-col items-center text-center">
+        {/* Alert Icon */}
         <div className="relative mb-4">
-          <div className="absolute inset-0 rounded-full bg-rose-500/30 animate-ping" />
-          <div className="relative p-4 rounded-2xl bg-rose-950/80 border border-rose-500 text-rose-400 shadow-[0_0_25px_#f43f5e]">
-            <ShieldAlert className="w-10 h-10" />
+          <div className="vr-cut-md p-4 bg-rose-500/15 border border-rose-400/60 text-rose-300 shadow-[0_0_28px_rgba(239,68,68,0.35)]">
+            <ShieldAlert className="w-9 h-9" />
           </div>
         </div>
 
-        {/* Header Titles */}
-        <h2 className="text-2xl sm:text-3xl font-ui font-black uppercase tracking-widest text-white drop-shadow-[0_0_15px_#f43f5e]">
+        <span className="text-[10px] font-mono uppercase tracking-[0.24em] text-rose-400">
+          TELEMETRY TERMINATED
+        </span>
+        <h2 className="text-2xl sm:text-3xl font-ui font-black uppercase tracking-widest text-white mt-0.5">
           VESSEL DESTROYED
         </h2>
-        <div className="mt-1 px-3 py-1 rounded-full bg-rose-950/60 border border-rose-500/40 text-rose-300 font-mono text-xs tracking-wider">
+        <div className="mt-2 px-3.5 py-1 vr-cut-sm bg-rose-950/70 border border-rose-500/40 text-rose-200 font-mono text-xs tracking-wider uppercase">
           CAUSE: {stats.reason || 'CRITICAL HULL COMPROMISE'}
         </div>
 
         {/* Stats Grid */}
         <div className="w-full grid grid-cols-2 gap-3 my-6">
-          <div className="p-3.5 rounded-2xl bg-slate-900/80 border border-slate-800 flex flex-col items-center">
-            <span className="text-[10px] font-mono text-slate-400 flex items-center gap-1 mb-1">
-              <Trophy className="w-3.5 h-3.5 text-cyan-400" /> DISTANCE REACHED
+          <div className="p-3.5 vr-cut-sm vr-panel flex flex-col items-center">
+            <span className="text-[10px] font-mono text-slate-400 flex items-center gap-1.5 mb-1 uppercase tracking-wider">
+              <Trophy className="w-3.5 h-3.5 text-cyan-400 shrink-0" /> DISTANCE
             </span>
-            <span className="text-xl font-ui font-black text-cyan-400">
-              {stats.distance} <span className="text-xs font-mono text-slate-400">m</span>
-            </span>
-          </div>
-
-          <div className="p-3.5 rounded-2xl bg-slate-900/80 border border-slate-800 flex flex-col items-center">
-            <span className="text-[10px] font-mono text-slate-400 flex items-center gap-1 mb-1">
-              <Zap className="w-3.5 h-3.5 text-amber-400" /> CREDITS SALVAGED
-            </span>
-            <span className="text-xl font-ui font-black text-amber-400">
-              +{stats.creditsCollected}
+            <span className="text-xl font-ui font-black text-cyan-300 tabular-nums">
+              {stats.distance.toLocaleString()} <span className="text-xs font-mono text-slate-400">m</span>
             </span>
           </div>
 
-          <div className="p-3.5 rounded-2xl bg-slate-900/80 border border-slate-800 flex flex-col items-center">
-            <span className="text-[10px] font-mono text-slate-400 flex items-center gap-1 mb-1">
-              <Gauge className="w-3.5 h-3.5 text-fuchsia-400" /> PEAK VELOCITY
+          <div className="p-3.5 vr-cut-sm vr-panel flex flex-col items-center">
+            <span className="text-[10px] font-mono text-slate-400 flex items-center gap-1.5 mb-1 uppercase tracking-wider">
+              <Zap className="w-3.5 h-3.5 text-amber-400 shrink-0" /> SALVAGE
             </span>
-            <span className="text-xl font-ui font-black text-fuchsia-400">
+            <span className="text-xl font-ui font-black text-amber-300 tabular-nums">
+              +{stats.creditsCollected.toLocaleString()}
+            </span>
+          </div>
+
+          <div className="p-3.5 vr-cut-sm vr-panel flex flex-col items-center">
+            <span className="text-[10px] font-mono text-slate-400 flex items-center gap-1.5 mb-1 uppercase tracking-wider">
+              <Gauge className="w-3.5 h-3.5 text-fuchsia-400 shrink-0" /> PEAK VELOCITY
+            </span>
+            <span className="text-xl font-ui font-black text-fuchsia-300 tabular-nums">
               {stats.topSpeed} <span className="text-xs font-mono text-slate-400">km/h</span>
             </span>
           </div>
 
-          <div className="p-3.5 rounded-2xl bg-slate-900/80 border border-slate-800 flex flex-col items-center">
-            <span className="text-[10px] font-mono text-slate-400 flex items-center gap-1 mb-1">
-              <Clock className="w-3.5 h-3.5 text-emerald-400" /> SURVIVAL TIME
+          <div className="p-3.5 vr-cut-sm vr-panel flex flex-col items-center">
+            <span className="text-[10px] font-mono text-slate-400 flex items-center gap-1.5 mb-1 uppercase tracking-wider">
+              <Clock className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> SURVIVAL
             </span>
-            <span className="text-xl font-ui font-black text-emerald-400">
+            <span className="text-xl font-ui font-black text-emerald-300 tabular-nums">
               {stats.survivalTime} <span className="text-xs font-mono text-slate-400">s</span>
             </span>
           </div>
@@ -77,27 +78,27 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
         <div className="w-full flex flex-col sm:flex-row gap-3">
           <button
             onClick={onRestart}
-            className="flex-1 py-3.5 px-6 rounded-2xl bg-gradient-to-r from-rose-600 to-amber-600 hover:from-rose-500 hover:to-amber-500 text-white font-ui font-black text-sm uppercase tracking-widest shadow-[0_0_25px_rgba(244,63,94,0.4)] transition-all flex items-center justify-center gap-2 group"
+            className="flex-1 min-h-[46px] py-3 px-6 vr-cut-sm bg-gradient-to-r from-rose-500 to-amber-500 hover:from-rose-400 hover:to-amber-400 text-white font-ui font-black text-xs sm:text-sm uppercase tracking-widest shadow-[0_0_24px_rgba(244,63,94,0.35)] transition-all flex items-center justify-center gap-2 group cursor-pointer active:scale-[0.98] whitespace-nowrap"
           >
-            <RotateCcw className="w-4 h-4 group-hover:rotate-180 transition-transform duration-500" />
-            RE-ENGAGE RUN
+            <RotateCcw className="w-4 h-4 group-hover:rotate-180 transition-transform duration-500 shrink-0" />
+            <span>RE-ENGAGE RUN</span>
           </button>
           <button
             onClick={onReturnToLobby}
-            className="flex-1 py-3.5 px-6 rounded-2xl bg-slate-900 border border-slate-700 hover:border-slate-500 text-slate-300 hover:text-white font-ui font-black text-sm uppercase tracking-widest transition-all flex items-center justify-center gap-2"
+            className="flex-1 min-h-[46px] py-3 px-6 vr-cut-sm vr-panel hover:border-slate-500 text-slate-200 hover:text-white font-ui font-black text-xs sm:text-sm uppercase tracking-widest transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] whitespace-nowrap"
           >
-            <Home className="w-4 h-4" />
-            RETURN TO HANGAR
+            <Home className="w-4 h-4 shrink-0" />
+            <span>COMMAND BRIDGE</span>
           </button>
         </div>
 
-        {/* Aerospace Attribution */}
-        <div className="mt-4 pt-3 border-t border-slate-800/80 w-full flex items-center justify-between text-[10px] font-mono text-slate-500">
-          <span className="flex items-center gap-1.5 text-slate-400">
-            <span className="text-amber-400 text-[11px]">★</span> OWNER: <span className="text-white font-ui font-bold">ADITYA</span>
+        {/* Attribution */}
+        <div className="mt-5 pt-3 border-t border-rose-500/20 w-full flex items-center justify-between text-[10px] font-mono text-slate-400">
+          <span className="flex items-center gap-1.5">
+            <span className="text-amber-400">★</span> OWNER: <span className="text-white font-ui font-bold">ADITYA</span>
           </span>
           <span className="bg-gradient-to-r from-orange-400 via-amber-200 to-emerald-400 bg-clip-text text-transparent font-bold">
-            MADE IN INDIA 🇮🇳
+            MADE IN INDIA
           </span>
         </div>
       </div>

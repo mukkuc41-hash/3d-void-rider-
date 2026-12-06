@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CosmicBiomeId } from './cosmicEnvironmentDirector';
+import { proceduralPBR } from '../rendering/ProceduralPBRTextures';
 
 /**
  * FuturisticSpaceUniverse:
@@ -55,8 +56,11 @@ export class FuturisticSpaceUniverse {
     const nebulaGroup = new THREE.Group();
     nebulaGroup.name = 'Universe_Nebulae';
 
-    // Procedural nebula texture helper
-    const createNebulaTexture = (color1: string, color2: string, color3: string) => {
+    // Procedural nebula texture helper (headless-safe fallback to DataTexture)
+    const createNebulaTexture = (color1: string, color2: string, color3: string, tintColor: number) => {
+      if (typeof document === 'undefined') {
+        return proceduralPBR.getVolumetricCoronaTexture();
+      }
       const canvas = document.createElement('canvas');
       canvas.width = 512;
       canvas.height = 512;
@@ -65,7 +69,6 @@ export class FuturisticSpaceUniverse {
         ctx.fillStyle = '#000000';
         ctx.fillRect(0, 0, 512, 512);
 
-        // Multi-radial soft glow clouds
         const drawCloud = (cx: number, cy: number, r: number, col: string) => {
           const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
           grad.addColorStop(0, col);
@@ -82,14 +85,16 @@ export class FuturisticSpaceUniverse {
         drawCloud(340, 310, 180, color3);
       }
       const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
       tex.wrapS = THREE.ClampToEdgeWrapping;
       tex.wrapT = THREE.ClampToEdgeWrapping;
+      void tintColor;
       return tex;
     };
 
-    const texCyan = createNebulaTexture('rgba(6,182,212,0.7)', 'rgba(147,51,234,0.5)', 'rgba(30,58,138,0.6)');
-    const texViolet = createNebulaTexture('rgba(168,85,247,0.7)', 'rgba(236,72,153,0.5)', 'rgba(15,23,42,0.8)');
-    const texAmber = createNebulaTexture('rgba(245,158,11,0.6)', 'rgba(239,68,68,0.5)', 'rgba(88,28,135,0.7)');
+    const texCyan = createNebulaTexture('rgba(6,182,212,0.7)', 'rgba(147,51,234,0.5)', 'rgba(30,58,138,0.6)', 0x06b6d4);
+    const texViolet = createNebulaTexture('rgba(168,85,247,0.7)', 'rgba(236,72,153,0.5)', 'rgba(15,23,42,0.8)', 0xa855f7);
+    const texAmber = createNebulaTexture('rgba(245,158,11,0.6)', 'rgba(239,68,68,0.5)', 'rgba(88,28,135,0.7)', 0xf59e0b);
 
     // 4 Vast Cosmic Nebula billboarding planes suspended in the upper stratosphere
     const nebulaConfigs = [
@@ -108,6 +113,7 @@ export class FuturisticSpaceUniverse {
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.DoubleSide,
+        fog: false,
       });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set(cfg.pos[0], cfg.pos[1], cfg.pos[2]);
@@ -181,13 +187,18 @@ export class FuturisticSpaceUniverse {
     starGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     starGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     const starMat = new THREE.PointsMaterial({
-      size: 4.5,
+      size: 7.5,
+      map: proceduralPBR.getSoftGlowSprite(),
+      alphaTest: 0.005,
       vertexColors: true,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.9,
       blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
     });
     this.galaxyStars = new THREE.Points(starGeo, starMat);
+    this.galaxyStars.frustumCulled = false;
     galaxy.add(this.galaxyStars);
 
     this.spiralGalaxy = galaxy;
@@ -200,40 +211,50 @@ export class FuturisticSpaceUniverse {
   private buildCelestialMoons(): void {
     const group = new THREE.Group();
     group.name = 'Celestial_Binary_Moons';
+    const { surface, ringMap } = proceduralPBR.getPlanetTextures();
+    const rockTex = proceduralPBR.getAsteroidRockTextures();
 
-    // Moon 1: Cygnus Prime (Crystalline Azure Moon with slender rings)
-    const moon1Geo = new THREE.SphereGeometry(110, 32, 32);
+    // Moon 1: Cygnus Prime (Crystalline Azure Moon with Cassini-divided rings)
+    const moon1Geo = new THREE.SphereGeometry(110, 40, 32);
     const moon1Mat = new THREE.MeshStandardMaterial({
-      color: 0x0e7490,
-      roughness: 0.4,
-      metalness: 0.3,
+      color: 0x38bdf8,
+      map: surface.map,
+      normalMap: surface.normalMap,
+      roughnessMap: surface.roughnessMap,
+      roughness: 0.48,
+      metalness: 0.25,
       emissive: 0x083344,
-      emissiveIntensity: 0.6,
+      emissiveIntensity: 0.5,
     });
     const moon1 = new THREE.Mesh(moon1Geo, moon1Mat);
     moon1.position.set(-680, 520, -1650);
 
-    const ringGeo = new THREE.RingGeometry(140, 240, 48);
+    const ringGeo = new THREE.RingGeometry(140, 240, 64, 2);
     const ringMat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
+      map: ringMap,
+      color: 0x7dd3fc,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.65,
       blending: THREE.AdditiveBlending,
+      depthWrite: false,
     });
     const ring = new THREE.Mesh(ringGeo, ringMat);
     ring.rotation.x = Math.PI / 2 + 0.4;
     moon1.add(ring);
     group.add(moon1);
 
-    // Moon 2: Volcanic Aethelgard (Amber obsidian moon with molten seams)
-    const moon2Geo = new THREE.SphereGeometry(72, 28, 28);
+    // Moon 2: Volcanic Aethelgard (Amber obsidian moon with cratered PBR)
+    const moon2Geo = new THREE.SphereGeometry(72, 32, 24);
     const moon2Mat = new THREE.MeshStandardMaterial({
-      color: 0x451a03,
-      roughness: 0.7,
-      metalness: 0.2,
+      color: 0x92400e,
+      map: rockTex.map,
+      normalMap: rockTex.normalMap,
+      roughnessMap: rockTex.roughnessMap,
+      roughness: 0.78,
+      metalness: 0.22,
       emissive: 0xd97706,
-      emissiveIntensity: 0.8,
+      emissiveIntensity: 0.55,
     });
     const moon2 = new THREE.Mesh(moon2Geo, moon2Mat);
     moon2.position.set(780, 480, -1350);
@@ -273,13 +294,17 @@ export class FuturisticSpaceUniverse {
     dysonGroup.position.set(0, 320, -500);
 
     // Colossal ring segment arching across the sky (radius 750)
+    const hullTex = proceduralPBR.getHullArmorTextures(6, 2);
     const ringGeo = new THREE.TorusGeometry(750, 14, 16, 80, Math.PI);
     const ringMat = new THREE.MeshStandardMaterial({
-      color: 0x0f172a,
+      color: 0x1e293b,
+      normalMap: hullTex.normalMap,
+      roughnessMap: hullTex.roughnessMap,
+      metalnessMap: hullTex.metalnessMap,
       metalness: 0.92,
-      roughness: 0.18,
+      roughness: 0.2,
       emissive: 0x082f49,
-      emissiveIntensity: 0.8,
+      emissiveIntensity: 0.75,
     });
     const arch = new THREE.Mesh(ringGeo, ringMat);
     arch.rotation.x = Math.PI / 2 + 0.15;
@@ -429,35 +454,38 @@ export class FuturisticSpaceUniverse {
       );
       gate.add(field);
 
-      // Overhead Navigational Billboard Canvas
-      const canvas = document.createElement('canvas');
-      canvas.width = 512;
-      canvas.height = 128;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.fillStyle = '#030d1a';
-        ctx.fillRect(0, 0, 512, 128);
-        ctx.strokeStyle = idx === 1 ? '#ff2bd6' : '#00f0ff';
-        ctx.lineWidth = 6;
-        ctx.strokeRect(4, 4, 504, 120);
+      // Overhead Navigational Billboard Canvas (headless-safe)
+      if (typeof document !== 'undefined') {
+        const canvas = document.createElement('canvas');
+        canvas.width = 512;
+        canvas.height = 128;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#030d1a';
+          ctx.fillRect(0, 0, 512, 128);
+          ctx.strokeStyle = idx === 1 ? '#ff2bd6' : '#00f0ff';
+          ctx.lineWidth = 6;
+          ctx.strokeRect(4, 4, 504, 120);
 
-        ctx.font = 'bold 36px Arial';
-        ctx.fillStyle = idx === 1 ? '#f472b6' : '#67e8f9';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(`ORBITAL SECTOR GATE 0${idx + 1}`, 256, 45);
+          ctx.font = 'bold 36px Arial';
+          ctx.fillStyle = idx === 1 ? '#f472b6' : '#67e8f9';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(`ORBITAL SECTOR GATE 0${idx + 1}`, 256, 45);
 
-        ctx.font = 'bold 22px Arial';
-        ctx.fillStyle = '#38bdf8';
-        ctx.fillText('QUANTUM ROUTE // ACCELERATION PASS', 256, 88);
+          ctx.font = 'bold 22px Arial';
+          ctx.fillStyle = '#38bdf8';
+          ctx.fillText('QUANTUM ROUTE // ACCELERATION PASS', 256, 88);
+        }
+        const signTex = new THREE.CanvasTexture(canvas);
+        signTex.colorSpace = THREE.SRGBColorSpace;
+        const sign = new THREE.Mesh(
+          new THREE.PlaneGeometry(54, 13.5),
+          new THREE.MeshBasicMaterial({ map: signTex, transparent: true, side: THREE.DoubleSide })
+        );
+        sign.position.set(0, 95, 0);
+        gate.add(sign);
       }
-      const signTex = new THREE.CanvasTexture(canvas);
-      const sign = new THREE.Mesh(
-        new THREE.PlaneGeometry(54, 13.5),
-        new THREE.MeshBasicMaterial({ map: signTex, transparent: true, side: THREE.DoubleSide })
-      );
-      sign.position.set(0, 95, 0);
-      gate.add(sign);
 
       this.overheadGateways.push(gate);
       this.root.add(gate);

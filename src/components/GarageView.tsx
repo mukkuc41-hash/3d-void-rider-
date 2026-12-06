@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { proceduralPBR } from '../game/rendering/ProceduralPBRTextures';
 import {
   CENTRAL_SHIP_CATALOG,
   SHIP_CLASSES,
@@ -33,35 +35,18 @@ import { DEFAULT_BEAM_CUSTOMIZATION, DEFAULT_BEAM_UPGRADES } from '../game/beamS
 import { sound } from '../game/audio';
 import {
   ArrowLeft,
-  Sparkles,
   Check,
   Zap,
-  Gauge,
-  Shield,
   RotateCcw,
-  Palette,
   Coins,
   Crosshair,
-  Flame,
-  Radio,
-  Sliders,
   History,
   Scale,
-  Award,
-  Lock,
   Search,
   Heart,
   ChevronLeft,
   ChevronRight,
-  Maximize2,
   X,
-  Play,
-  Layers,
-  Cpu,
-  RefreshCw,
-  Compass,
-  Activity,
-  Wind,
 } from 'lucide-react';
 
 export type GarageCategory =
@@ -389,34 +374,70 @@ export const GarageView: React.FC<GarageViewProps> = ({
     });
     renderer.setSize(width, height, false);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.25;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     rendererRef.current = renderer;
 
-    // Premium Sci-Fi Hangar Lights
-    const ambientLight = new THREE.AmbientLight(0xffffff, 1.4);
-    scene.add(ambientLight);
+    proceduralPBR.configure(renderer);
 
-    const mainKeyLight = new THREE.DirectionalLight(0xffffff, 2.4);
+    // Mandatory Studio PMREM IBL for realistic metallic reflections & glass canopy
+    let envTarget: THREE.WebGLRenderTarget | null = null;
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const envScene = new RoomEnvironment();
+      envTarget = pmrem.fromScene(envScene, 0.04);
+      scene.environment = envTarget.texture;
+      envScene.dispose();
+      pmrem.dispose();
+    } catch {
+      // Fallback safely on constrained WebGL
+    }
+
+    // Premium Sci-Fi Hangar Lights (Warm Key + Cool Hemisphere + Rim Accents)
+    const hemiLight = new THREE.HemisphereLight(0x7dd3fc, 0x090d1a, 1.35);
+    scene.add(hemiLight);
+
+    const mainKeyLight = new THREE.DirectionalLight(0xfff5e8, 2.5);
     mainKeyLight.position.set(6, 12, 8);
+    mainKeyLight.castShadow = true;
+    mainKeyLight.shadow.mapSize.set(1024, 1024);
+    mainKeyLight.shadow.bias = -0.0004;
+    mainKeyLight.shadow.normalBias = 0.02;
     scene.add(mainKeyLight);
 
-    const rimCyanLight = new THREE.PointLight(0x00f0ff, 4, 25);
+    const rimCyanLight = new THREE.PointLight(0x00f0ff, 5, 25);
     rimCyanLight.position.set(-6, 4, 3);
     scene.add(rimCyanLight);
 
-    const rimWarmLight = new THREE.PointLight(0xff7700, 3.5, 25);
+    const rimWarmLight = new THREE.PointLight(0xff7700, 4, 25);
     rimWarmLight.position.set(6, -2, -4);
     scene.add(rimWarmLight);
 
+    const deckTex = proceduralPBR.getHangarDeckTextures(6, 6);
+    const hullTex = proceduralPBR.getHullArmorTextures(1, 4);
+    const rockTex = proceduralPBR.getAsteroidRockTextures();
+
     // Hangar Hexagonal Metallic Floor
-    const floorGeo = new THREE.CircleGeometry(16, 48);
-    const floorMat = new THREE.MeshStandardMaterial({
-      color: 0x080d1a,
-      roughness: 0.25,
+    const floorGeo = new THREE.CircleGeometry(16, 64);
+    const floorMat = new THREE.MeshPhysicalMaterial({
+      color: 0x0f172a,
+      map: deckTex.map,
+      normalMap: deckTex.normalMap,
+      normalScale: new THREE.Vector2(0.95, 0.95),
+      roughnessMap: deckTex.roughnessMap,
+      roughness: 0.45,
       metalness: 0.85,
+      clearcoat: 0.4,
+      clearcoatRoughness: 0.16,
+      envMapIntensity: 1.35,
     });
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -1.25;
+    floor.receiveShadow = true;
     scene.add(floor);
 
     // Concentric Neon Launch Rings
@@ -439,8 +460,14 @@ export const GarageView: React.FC<GarageViewProps> = ({
     // Hangar Gantry Trusses
     [-7, 7].forEach(x => {
       const pillar = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.35, 0.45, 12, 8),
-        new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.8, roughness: 0.3 })
+        new THREE.CylinderGeometry(0.35, 0.45, 12, 12),
+        new THREE.MeshStandardMaterial({
+          color: 0x1e293b,
+          metalness: 0.85,
+          roughness: 0.35,
+          normalMap: hullTex.normalMap,
+          roughnessMap: hullTex.roughnessMap,
+        })
       );
       pillar.position.set(x, 4, -4);
       scene.add(pillar);
@@ -457,20 +484,32 @@ export const GarageView: React.FC<GarageViewProps> = ({
     }
     dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
     const dustMat = new THREE.PointsMaterial({
-      color: 0x00f0ff,
-      size: 0.04,
+      color: 0x38bdf8,
+      size: 0.14,
+      map: proceduralPBR.getSoftGlowSprite(),
       transparent: true,
-      opacity: 0.5,
+      opacity: 0.6,
+      alphaTest: 0.01,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
     });
     const dust = new THREE.Points(dustGeo, dustMat);
     scene.add(dust);
     dustGroupRef.current = dust;
 
     // Target Asteroid for Beam Testing
-    const astGeo = new THREE.DodecahedronGeometry(0.85, 1);
-    const astMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.9, metalness: 0.2 });
+    const astGeo = new THREE.IcosahedronGeometry(0.85, 2);
+    const astMat = new THREE.MeshStandardMaterial({
+      color: 0x94a3b8,
+      map: rockTex.map,
+      normalMap: rockTex.normalMap,
+      roughnessMap: rockTex.roughnessMap,
+      roughness: 0.88,
+      metalness: 0.2,
+    });
     const dummyAst = new THREE.Mesh(astGeo, astMat);
     dummyAst.position.set(0, -0.15, -6.2);
+    dummyAst.castShadow = true;
     scene.add(dummyAst);
     dummyAsteroidRef.current = dummyAst;
 
@@ -606,6 +645,7 @@ export const GarageView: React.FC<GarageViewProps> = ({
       window.removeEventListener('touchmove', onTouchMove);
       window.removeEventListener('touchend', onTouchEnd);
       window.removeEventListener('resize', handleResize);
+      envTarget?.dispose();
       renderer.dispose();
     };
   }, []);
@@ -634,6 +674,11 @@ export const GarageView: React.FC<GarageViewProps> = ({
 
     mesh.position.set(0, -0.55, 0);
     mesh.rotation.y = Math.PI * 0.15;
+    mesh.traverse((o: THREE.Object3D) => {
+      if (o instanceof THREE.Mesh) {
+        o.castShadow = true;
+      }
+    });
 
     sceneRef.current.add(mesh);
     shipGroupRef.current = mesh;
@@ -791,7 +836,7 @@ export const GarageView: React.FC<GarageViewProps> = ({
       {/* ============================================================== */}
       {/* TOP HEADER BAR */}
       {/* ============================================================== */}
-      <header className="relative z-30 flex items-center justify-between px-3 sm:px-6 py-2.5 bg-[#050b16]/95 border-b border-cyan-500/20 backdrop-blur-xl shadow-lg shrink-0">
+      <header className="relative z-30 flex items-center justify-between px-3 sm:px-6 py-2.5 bg-[#020611]/94 border-b border-cyan-500/25 backdrop-blur-xl shrink-0">
         {/* Left: Back button & Title */}
         <div className="flex items-center gap-3 sm:gap-4">
           <button
@@ -799,73 +844,70 @@ export const GarageView: React.FC<GarageViewProps> = ({
               sound.playMenuClick();
               onBack();
             }}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-800/80 hover:bg-cyan-500/20 border border-slate-700 hover:border-cyan-500/50 text-slate-300 hover:text-cyan-300 transition-all font-mono text-xs font-bold active:scale-95 cursor-pointer"
+            className="min-h-[40px] flex items-center gap-2 px-3.5 py-1.5 vr-cut-sm vr-panel hover:border-cyan-400/60 text-slate-200 hover:text-cyan-200 transition-all font-mono text-xs font-bold active:scale-95 cursor-pointer whitespace-nowrap"
           >
-            <ArrowLeft className="w-4 h-4" />
-            <span className="hidden sm:inline">EXIT HANGAR</span>
+            <ArrowLeft className="w-4 h-4 shrink-0" />
+            <span className="hidden sm:inline">COMMAND BRIDGE</span>
           </button>
 
           <div>
             <div className="flex items-center gap-2">
-              <span className="font-mono text-xs font-black tracking-widest text-cyan-400">VOID-RIDER 3D</span>
-              <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-cyan-950/80 text-cyan-300 border border-cyan-500/30">
-                AAA HANGAR
+              <span className="font-ui text-xs font-black tracking-widest text-cyan-400">VOID-RIDER 3D</span>
+              <span className="px-2 py-0.5 vr-cut-sm text-[10px] font-mono font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/35">
+                ORBITAL SHIPYARD
               </span>
             </div>
-            <h1 className="text-sm sm:text-base font-black tracking-wider text-slate-100 uppercase">
-              AEROSPACE WORKSHOP & FLEET SYSTEM
+            <h1 className="text-sm sm:text-base font-ui font-black tracking-wider text-slate-100 uppercase">
+              FLEET HANGAR & LAB
             </h1>
           </div>
         </div>
 
         {/* Center: Active Ship Quick Badge */}
-        <div className="hidden lg:flex items-center gap-3 px-3 py-1.5 rounded-xl bg-slate-900/80 border border-white/5">
-          <span className="text-[11px] font-mono uppercase text-slate-400">EQUIPPED VESSEL:</span>
-          <span className="text-xs font-mono font-black text-cyan-300">
+        <div className="hidden lg:flex items-center gap-3 px-3.5 py-1.5 vr-cut-sm vr-panel">
+          <span className="text-[11px] font-mono uppercase text-slate-400">EQUIPPED:</span>
+          <span className="text-xs font-ui font-black text-cyan-300">
             {getShipDefinition(garageData.equippedShipId).name}
           </span>
-          <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
+          <span className="px-2 py-0.5 vr-cut-sm text-[10px] font-mono bg-cyan-500/15 text-cyan-300 border border-cyan-500/35 tabular-nums">
             {garageData.equippedShipId}
           </span>
         </div>
 
         {/* Right: Void Credits & Action Buttons */}
-        <div className="flex items-center gap-2 sm:gap-4">
-          {/* VOID CREDITS BALANCE */}
-          <div className="flex items-center gap-2 px-3 sm:px-4 py-1.5 rounded-xl bg-gradient-to-r from-amber-500/10 via-amber-500/20 to-orange-500/10 border border-amber-500/40 shadow-[0_0_15px_rgba(245,158,11,0.15)]">
-            <Coins className="w-4 h-4 text-amber-400 animate-pulse" />
-            <div className="text-right">
-              <div className="text-[9px] font-mono font-bold text-amber-300 tracking-wider">◈ VOID CREDITS</div>
+        <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex items-center gap-2 px-3 sm:px-4 py-1.5 vr-cut-sm vr-panel-amber">
+            <Coins className="w-4 h-4 text-amber-400 shrink-0" />
+            <div className="text-right tabular-nums">
+              <div className="text-[9px] font-mono font-bold text-amber-300 tracking-wider">CREDITS</div>
               <div className="text-xs sm:text-sm font-mono font-black text-amber-200">
-                {String(garageData.credits).padStart(6, '0')}
+                {garageData.credits.toLocaleString()}
               </div>
             </div>
           </div>
 
-          {/* Credit History Button */}
           <button
             onClick={() => {
               sound.playMenuClick();
               setIsHistoryOpen(true);
             }}
             title="View Void Credits Transaction History"
-            className="p-2 rounded-lg bg-slate-800/80 hover:bg-amber-500/20 border border-slate-700 hover:border-amber-500/50 text-slate-300 hover:text-amber-300 transition-all active:scale-95 cursor-pointer"
+            className="min-w-[40px] min-h-[40px] p-2 vr-cut-sm vr-panel hover:border-amber-400/60 text-slate-300 hover:text-amber-300 transition-all active:scale-95 cursor-pointer flex items-center justify-center"
           >
             <History className="w-4 h-4" />
           </button>
 
-          {/* Comparison Trigger */}
           <button
             onClick={() => {
               sound.playMenuClick();
               setIsCompareOpen(true);
             }}
             title="Compare Spacecraft"
-            className="relative p-2 rounded-lg bg-slate-800/80 hover:bg-cyan-500/20 border border-slate-700 hover:border-cyan-500/50 text-slate-300 hover:text-cyan-300 transition-all active:scale-95 cursor-pointer"
+            className="relative min-w-[40px] min-h-[40px] p-2 vr-cut-sm vr-panel hover:border-cyan-400/60 text-slate-300 hover:text-cyan-300 transition-all active:scale-95 cursor-pointer flex items-center justify-center"
           >
             <Scale className="w-4 h-4" />
             {compareIds.length > 0 && (
-              <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-cyan-500 text-[10px] font-mono font-black text-black flex items-center justify-center">
+              <span className="absolute -top-1 -right-1 w-4 h-4 vr-cut-sm bg-cyan-400 text-[10px] font-mono font-black text-[#020611] flex items-center justify-center tabular-nums">
                 {compareIds.length}
               </span>
             )}
@@ -876,10 +918,10 @@ export const GarageView: React.FC<GarageViewProps> = ({
       {/* Toast Feedback */}
       {toastMessage && (
         <div
-          className={`absolute top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl border backdrop-blur-xl shadow-2xl flex items-center gap-2 font-mono text-xs font-black animate-in fade-in slide-in-from-top-3 ${
+          className={`absolute top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 vr-cut-sm border backdrop-blur-xl shadow-2xl flex items-center gap-2 font-mono text-xs font-black animate-fadeIn ${
             toastMessage.isError
-              ? 'bg-rose-950/90 text-rose-200 border-rose-500 shadow-rose-900/30'
-              : 'bg-emerald-950/90 text-emerald-200 border-emerald-500 shadow-emerald-900/30'
+              ? 'bg-rose-950/90 text-rose-200 border-rose-500'
+              : 'bg-emerald-950/90 text-emerald-200 border-emerald-500'
           }`}
         >
           {toastMessage.isError ? <X className="w-4 h-4 text-rose-400" /> : <Check className="w-4 h-4 text-emerald-400" />}
@@ -887,21 +929,15 @@ export const GarageView: React.FC<GarageViewProps> = ({
         </div>
       )}
 
-      {/* ============================================================== */}
-      {/* MAIN 3-PANEL BODY (LEFT: BROWSER, CENTER: 3D HANGAR, RIGHT: SPECS) */}
-      {/* ============================================================== */}
+      {/* MAIN 3-PANEL BODY */}
       <main className="relative flex-1 flex flex-col lg:flex-row overflow-hidden">
-        {/* ------------------------------------------------------------ */}
-        {/* LEFT PANEL: SPACECRAFT CATALOG / 1,000 SHIPS BROWSER */}
-        {/* ------------------------------------------------------------ */}
+        {/* LEFT PANEL */}
         <aside
-          className={`relative z-20 flex flex-col bg-[#050b16]/90 border-r border-slate-800/80 backdrop-blur-xl shrink-0 transition-all ${
+          className={`relative z-20 flex flex-col bg-[#030816]/92 border-r border-cyan-500/20 backdrop-blur-xl shrink-0 transition-all ${
             activeCategory === 'SHIP' ? 'w-full lg:w-[360px] xl:w-[400px]' : 'hidden lg:flex lg:w-[280px]'
           }`}
         >
-          {/* Filter & Search Header */}
-          <div className="p-3 border-b border-slate-800 space-y-2 shrink-0">
-            {/* Search Input */}
+          <div className="p-3 border-b border-cyan-500/15 space-y-2 shrink-0">
             <div className="relative">
               <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
@@ -909,20 +945,19 @@ export const GarageView: React.FC<GarageViewProps> = ({
                 placeholder="SEARCH 1,000 SHIPS (NAME / ID)..."
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-slate-900/80 border border-slate-700/80 text-xs font-mono text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500/80"
+                className="w-full min-h-[38px] pl-9 pr-8 py-1.5 vr-cut-sm bg-[#040a18] border border-cyan-500/25 text-xs font-mono text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-400"
               />
               {searchQuery && (
                 <button
                   onClick={() => setSearchQuery('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
 
-            {/* Quick Status Filters (All, Owned, Locked, Favorites, Equipped) */}
-            <div className="flex items-center gap-1 overflow-x-auto pb-1 text-[11px] font-mono no-scrollbar">
+            <div className="flex items-center gap-1 overflow-x-auto pb-1 text-[11px] font-mono vr-scroll">
               {(['ALL', 'OWNED', 'LOCKED', 'FAVORITES', 'EQUIPPED'] as const).map(tab => (
                 <button
                   key={tab}
@@ -930,9 +965,9 @@ export const GarageView: React.FC<GarageViewProps> = ({
                     sound.playMenuClick();
                     setStatusFilter(tab);
                   }}
-                  className={`px-2 py-1 rounded-md transition-all cursor-pointer shrink-0 ${
+                  className={`min-h-[32px] px-2.5 py-1 vr-cut-sm transition-all cursor-pointer shrink-0 whitespace-nowrap ${
                     statusFilter === tab
-                      ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/50 font-bold'
+                      ? 'bg-cyan-400 text-[#020611] font-bold'
                       : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
                   }`}
                 >
@@ -1003,8 +1038,8 @@ export const GarageView: React.FC<GarageViewProps> = ({
             </div>
           </div>
 
-          {/* Ships Cards List (Fast Virtualized Scroll) */}
-          <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
+          {/* Ships Cards List */}
+          <div className="flex-1 overflow-y-auto vr-scroll p-2 space-y-1.5">
             {currentPageShips.map(ship => {
               const owned = garageData.ownedShipIds.includes(ship.id);
               const equipped = garageData.equippedShipId === ship.id;
@@ -1019,10 +1054,10 @@ export const GarageView: React.FC<GarageViewProps> = ({
                     sound.playMenuClick();
                     setSelectedShipId(ship.id);
                   }}
-                  className={`p-2.5 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                  className={`p-2.5 vr-cut-sm border transition-all cursor-pointer flex items-center justify-between gap-3 ${
                     isSelected
-                      ? 'bg-cyan-950/40 border-cyan-400 shadow-[0_0_15px_rgba(0,240,255,0.2)]'
-                      : 'bg-slate-900/60 border-slate-800/80 hover:bg-slate-800/50 hover:border-slate-700'
+                      ? 'bg-cyan-950/45 border-cyan-400 shadow-[0_0_15px_rgba(0,240,255,0.2)]'
+                      : 'bg-[#040a18]/80 border-slate-800/90 hover:bg-[#071124] hover:border-cyan-500/40'
                   }`}
                 >
                   {/* Left: Thumbnail & Badges */}
@@ -1128,72 +1163,54 @@ export const GarageView: React.FC<GarageViewProps> = ({
 
             {/* Hangar HUD Overlay: Watermark & Camera Presets */}
             <div className="absolute top-3 left-3 z-10 flex flex-col gap-2 pointer-events-none">
-              <div className="px-3 py-1.5 rounded-xl bg-slate-900/80 border border-white/5 backdrop-blur-md">
+              <div className="px-3.5 py-2 vr-cut-sm vr-panel">
                 <div className="text-[10px] font-mono text-cyan-400 font-bold">WARP HANGAR DOCK 07</div>
-                <div className="text-xs font-mono font-black text-slate-200">
+                <div className="text-xs font-ui font-black text-slate-100">
                   {selectedDef.name} [{selectedDef.id}]
                 </div>
               </div>
 
-              {/* Camera Presets Toolbar */}
-              <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-lg bg-slate-900/80 border border-white/10 backdrop-blur-md">
-                <button
-                  onClick={() => setCameraPreset('CHASE')}
-                  className="px-2 py-1 rounded text-[10px] font-mono font-bold text-slate-300 hover:text-cyan-300 hover:bg-slate-800"
-                >
-                  CHASE
-                </button>
-                <button
-                  onClick={() => setCameraPreset('FRONT')}
-                  className="px-2 py-1 rounded text-[10px] font-mono font-bold text-slate-300 hover:text-cyan-300 hover:bg-slate-800"
-                >
-                  FRONT
-                </button>
-                <button
-                  onClick={() => setCameraPreset('SIDE')}
-                  className="px-2 py-1 rounded text-[10px] font-mono font-bold text-slate-300 hover:text-cyan-300 hover:bg-slate-800"
-                >
-                  SIDE
-                </button>
-                <button
-                  onClick={() => setCameraPreset('TOP')}
-                  className="px-2 py-1 rounded text-[10px] font-mono font-bold text-slate-300 hover:text-cyan-300 hover:bg-slate-800"
-                >
-                  TOP
-                </button>
+              <div className="pointer-events-auto flex items-center gap-1 p-1 vr-cut-sm vr-panel">
+                {(['CHASE', 'FRONT', 'SIDE', 'TOP'] as const).map(preset => (
+                  <button
+                    key={preset}
+                    onClick={() => setCameraPreset(preset)}
+                    className="min-h-[30px] px-2.5 py-1 vr-cut-sm text-[10px] font-mono font-bold text-slate-300 hover:text-cyan-200 hover:bg-cyan-500/15 cursor-pointer"
+                  >
+                    {preset}
+                  </button>
+                ))}
               </div>
             </div>
 
-            {/* Center Quick Action: Interactive Beam Test Fire */}
-            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-3">
+            {/* Center Quick Action */}
+            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-2.5">
               <button
                 onClick={handleTestFireBeam}
                 disabled={isTestFiring}
-                className="flex items-center gap-2 px-5 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-mono font-black text-xs tracking-wider shadow-[0_0_20px_rgba(0,240,255,0.4)] active:scale-95 cursor-pointer disabled:opacity-50"
+                className="min-h-[40px] flex items-center gap-2 px-5 py-2 vr-cut-sm bg-gradient-to-r from-cyan-400 to-sky-500 hover:from-cyan-300 hover:to-sky-400 text-[#020611] font-ui font-black text-xs tracking-wider active:scale-95 cursor-pointer disabled:opacity-50 whitespace-nowrap"
               >
-                <Crosshair className={`w-4 h-4 ${isTestFiring ? 'animate-spin' : ''}`} />
+                <Crosshair className={`w-4 h-4 shrink-0 ${isTestFiring ? 'animate-spin' : ''}`} />
                 <span>{isTestFiring ? 'BEAM DISCHARGING...' : 'TEST-FIRE BEAM'}</span>
               </button>
 
               <button
                 onClick={() => setAutoRotate(!autoRotate)}
-                className={`p-2 rounded-xl border backdrop-blur-md font-mono text-xs font-bold transition-all ${
+                className={`min-w-[40px] min-h-[40px] p-2 vr-cut-sm border backdrop-blur-md font-mono text-xs font-bold transition-all cursor-pointer flex items-center justify-center ${
                   autoRotate
-                    ? 'bg-cyan-950/80 text-cyan-300 border-cyan-500/50'
+                    ? 'bg-cyan-950/80 text-cyan-300 border-cyan-500/60'
                     : 'bg-slate-900/80 text-slate-400 border-slate-700'
                 }`}
                 title="Toggle Auto-Rotation"
               >
-                <RotateCcw className={`w-4 h-4 ${autoRotate ? 'animate-spin' : ''}`} style={{ animationDuration: '6s' }} />
+                <RotateCcw className={`w-4 h-4 ${autoRotate ? 'animate-spin-slow' : ''}`} />
               </button>
             </div>
           </div>
         </section>
 
-        {/* ------------------------------------------------------------ */}
-        {/* RIGHT PANEL: SELECTED SPACECRAFT SPECS, STATS & PURCHASE/EQUIP */}
-        {/* ------------------------------------------------------------ */}
-        <aside className="relative z-20 w-full lg:w-[360px] xl:w-[400px] flex flex-col bg-[#050b16]/95 border-l border-slate-800/80 backdrop-blur-xl shrink-0 overflow-y-auto p-4 space-y-4">
+        {/* RIGHT PANEL */}
+        <aside className="relative z-20 w-full lg:w-[360px] xl:w-[400px] flex flex-col bg-[#030816]/95 border-l border-cyan-500/20 backdrop-blur-xl shrink-0 overflow-y-auto vr-scroll p-4 space-y-4">
           {/* Ship Header */}
           <div className="border-b border-slate-800 pb-3">
             <div className="flex items-center justify-between gap-2">
@@ -1260,37 +1277,37 @@ export const GarageView: React.FC<GarageViewProps> = ({
           {/* Equip / Purchase Action Flow */}
           <div className="pt-1">
             {isEquipped ? (
-              <div className="w-full py-3 rounded-xl bg-cyan-950/60 border border-cyan-400 text-cyan-300 font-mono font-black text-center text-sm tracking-wider flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(0,240,255,0.2)]">
-                <Check className="w-5 h-5 text-cyan-400" />
+              <div className="w-full min-h-[44px] py-3 vr-cut-sm bg-cyan-950/60 border border-cyan-400 text-cyan-200 font-ui font-black text-center text-xs tracking-wider flex items-center justify-center gap-2">
+                <Check className="w-4 h-4 text-cyan-300 shrink-0" />
                 <span>ACTIVELY EQUIPPED IN FLEET</span>
               </div>
             ) : isOwned ? (
               <button
                 onClick={() => handleEquipShip(selectedShipId)}
-                className="w-full py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-black font-mono font-black text-sm tracking-wider shadow-[0_0_20px_rgba(16,185,129,0.3)] active:scale-95 cursor-pointer flex items-center justify-center gap-2 transition-all"
+                className="w-full min-h-[44px] py-3 vr-cut-sm bg-gradient-to-r from-emerald-400 to-teal-500 hover:from-emerald-300 hover:to-teal-400 text-[#020611] font-ui font-black text-xs tracking-wider active:scale-95 cursor-pointer flex items-center justify-center gap-2 transition-all"
               >
-                <Zap className="w-5 h-5" />
+                <Zap className="w-4 h-4 shrink-0" />
                 <span>EQUIP SPACECRAFT</span>
               </button>
             ) : (
               <div className="space-y-2">
-                <div className="flex items-center justify-between font-mono text-xs">
-                  <span className="text-slate-400">PURCHASE PRICE:</span>
-                  <span className="text-amber-300 font-black text-sm">◈ {selectedDef.purchaseCost}</span>
+                <div className="flex items-center justify-between font-mono text-xs tabular-nums">
+                  <span className="text-slate-400">PURCHASE PRICE</span>
+                  <span className="text-amber-300 font-black text-sm">◈ {selectedDef.purchaseCost.toLocaleString()}</span>
                 </div>
 
                 <button
                   disabled={garageData.credits < selectedDef.purchaseCost || playerLevel < selectedDef.unlockLevel}
                   onClick={() => handlePurchaseShip(selectedShipId)}
-                  className="w-full py-3 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 disabled:opacity-40 disabled:cursor-not-allowed text-black font-mono font-black text-sm tracking-wider shadow-[0_0_20px_rgba(245,158,11,0.3)] active:scale-95 cursor-pointer flex items-center justify-center gap-2 transition-all"
+                  className="w-full min-h-[44px] py-3 vr-cut-sm bg-gradient-to-r from-amber-400 to-orange-500 hover:from-amber-300 hover:to-orange-400 disabled:opacity-40 disabled:cursor-not-allowed text-[#020611] font-ui font-black text-xs tracking-wider active:scale-95 cursor-pointer flex items-center justify-center gap-2 transition-all"
                 >
-                  <Coins className="w-5 h-5" />
+                  <Coins className="w-4 h-4 shrink-0" />
                   <span>
                     {garageData.credits < selectedDef.purchaseCost
                       ? 'NOT ENOUGH CREDITS'
                       : playerLevel < selectedDef.unlockLevel
-                      ? `LOCKED (LVL ${selectedDef.unlockLevel})`
-                      : `PURCHASE FOR ◈ ${selectedDef.purchaseCost}`}
+                        ? `LOCKED (LVL ${selectedDef.unlockLevel})`
+                        : `PURCHASE FOR ◈ ${selectedDef.purchaseCost.toLocaleString()}`}
                   </span>
                 </button>
               </div>
@@ -1299,12 +1316,9 @@ export const GarageView: React.FC<GarageViewProps> = ({
         </aside>
       </main>
 
-      {/* ============================================================== */}
-      {/* BOTTOM CONTROL DOCK: 10 FUNCTIONAL CATEGORIES & CONTROLS */}
-      {/* ============================================================== */}
-      <footer className="relative z-30 bg-[#050b16]/95 border-t border-cyan-500/20 backdrop-blur-xl shrink-0">
-        {/* Category Tabs Strip */}
-        <div className="flex items-center gap-1 px-3 sm:px-6 py-2 overflow-x-auto no-scrollbar border-b border-slate-800">
+      {/* BOTTOM CONTROL DOCK */}
+      <footer className="relative z-30 bg-[#020611]/95 border-t border-cyan-500/25 backdrop-blur-xl shrink-0">
+        <div className="flex items-center gap-1 px-3 sm:px-6 py-2 overflow-x-auto vr-scroll border-b border-cyan-500/15">
           {(
             [
               'SHIP',
@@ -1325,9 +1339,9 @@ export const GarageView: React.FC<GarageViewProps> = ({
                 sound.playMenuClick();
                 setActiveCategory(cat);
               }}
-              className={`px-3 py-1.5 rounded-lg font-mono text-xs tracking-wider font-bold transition-all shrink-0 cursor-pointer ${
+              className={`min-h-[34px] px-3.5 py-1.5 vr-cut-sm font-mono text-xs tracking-wider font-bold transition-all shrink-0 cursor-pointer whitespace-nowrap ${
                 activeCategory === cat
-                  ? 'bg-cyan-500 text-black shadow-[0_0_15px_rgba(0,240,255,0.4)]'
+                  ? 'bg-cyan-400 text-[#020611]'
                   : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/60'
               }`}
             >
@@ -1336,8 +1350,7 @@ export const GarageView: React.FC<GarageViewProps> = ({
           ))}
         </div>
 
-        {/* Category Specific Control Drawer */}
-        <div className="p-3 sm:p-4 max-h-48 overflow-y-auto">
+        <div className="p-3 sm:p-4 max-h-48 overflow-y-auto vr-scroll">
           {/* TAB 1: SHIP */}
           {activeCategory === 'SHIP' && (
             <div className="flex items-center justify-between text-xs font-mono text-slate-400 flex-wrap gap-2">
@@ -1786,20 +1799,18 @@ export const GarageView: React.FC<GarageViewProps> = ({
         </div>
       </footer>
 
-      {/* ============================================================== */}
-      {/* SHIP COMPARISON MODAL (UP TO 3 SHIPS) */}
-      {/* ============================================================== */}
+      {/* SHIP COMPARISON MODAL */}
       {isCompareOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xl">
-          <div className="relative w-full max-w-4xl max-h-[90vh] bg-[#050b16] border border-cyan-500/40 rounded-2xl p-5 overflow-y-auto shadow-2xl flex flex-col">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#020611]/85 backdrop-blur-xl">
+          <div className="relative w-full max-w-4xl max-h-[90vh] vr-panel vr-cut-lg p-5 overflow-y-auto vr-scroll shadow-2xl flex flex-col">
+            <div className="flex items-center justify-between border-b border-cyan-500/20 pb-3">
               <div className="flex items-center gap-2">
                 <Scale className="w-5 h-5 text-cyan-400" />
-                <h3 className="text-base font-black text-slate-100 tracking-wider">FLEET COMPARISON MATRIX</h3>
+                <h3 className="text-base font-ui font-black text-slate-100 tracking-wider">FLEET COMPARISON MATRIX</h3>
               </div>
               <button
                 onClick={() => setIsCompareOpen(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 cursor-pointer"
+                className="min-w-[38px] min-h-[38px] p-1.5 vr-cut-sm text-slate-400 hover:text-slate-100 hover:bg-slate-800 cursor-pointer flex items-center justify-center"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1879,20 +1890,18 @@ export const GarageView: React.FC<GarageViewProps> = ({
         </div>
       )}
 
-      {/* ============================================================== */}
       {/* CREDIT TRANSACTION HISTORY MODAL */}
-      {/* ============================================================== */}
       {isHistoryOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xl">
-          <div className="relative w-full max-w-lg max-h-[85vh] bg-[#050b16] border border-amber-500/40 rounded-2xl p-5 overflow-y-auto shadow-2xl flex flex-col">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#020611]/85 backdrop-blur-xl">
+          <div className="relative w-full max-w-lg max-h-[85vh] vr-panel-amber vr-cut-lg p-5 overflow-y-auto vr-scroll shadow-2xl flex flex-col">
+            <div className="flex items-center justify-between border-b border-amber-500/20 pb-3">
               <div className="flex items-center gap-2">
                 <History className="w-5 h-5 text-amber-400" />
-                <h3 className="text-base font-black text-slate-100 tracking-wider">VOID CREDITS LEDGER</h3>
+                <h3 className="text-base font-ui font-black text-slate-100 tracking-wider">VOID CREDITS LEDGER</h3>
               </div>
               <button
                 onClick={() => setIsHistoryOpen(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 cursor-pointer"
+                className="min-w-[38px] min-h-[38px] p-1.5 vr-cut-sm text-slate-400 hover:text-slate-100 hover:bg-slate-800 cursor-pointer flex items-center justify-center"
               >
                 <X className="w-5 h-5" />
               </button>

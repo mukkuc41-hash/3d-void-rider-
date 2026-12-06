@@ -34,7 +34,7 @@ export interface CentralizedBlackHoleUniforms {
 }
 
 /**
- * Common GLSL Fast Noise & Math functions
+ * Common GLSL Fast Noise & Relativistic Math functions
  */
 const GLSL_COMMON_NOISE = /* glsl */ `
   // Fast 2D pseudo-hash
@@ -69,7 +69,7 @@ const GLSL_COMMON_NOISE = /* glsl */ `
     return v;
   }
 
-  // 4-Octave Fractional Brownian Motion (Desktop Quality)
+  // 4-Octave Domain-Warped FBM (High/Ultra Astrophysical MHD detail)
   float fbm4(vec2 p) {
     float v = 0.0;
     float a = 0.5;
@@ -112,8 +112,8 @@ export function createCentralizedBlackHoleUniforms(
 
 /**
  * LAYER 1: DARK SINGULARITY SHADER
- * Center absorbs light (pitch black), edge has subtle gravitational Fresnel falloff.
- * Guaranteed never to glow at center or bleed background objects.
+ * Absolute photon-trapping pitch-black event horizon core with subtle Kerr frame-dragging
+ * ergosphere sheen at extreme grazing angles (NdotV -> 0).
  */
 export function createDarkSingularityMaterial(
   uniforms: CentralizedBlackHoleUniforms
@@ -149,21 +149,21 @@ export function createDarkSingularityMaterial(
         vec3 normal = normalize(vNormal);
         vec3 viewDir = normalize(vViewPosition);
 
-        // Core absorption: View-aligned center is virtually 0.0
+        // Absolute light trap in center; photon sphere rim shimmer only on extreme edge
         float NdotV = max(0.0, dot(normal, viewDir));
-        float fresnel = pow(1.0 - NdotV, 3.8);
+        float fresnel = pow(1.0 - NdotV, 5.2);
 
-        // Subtle edge-only vacuum boundary shimmer
         float angle = atan(normal.y, normal.x);
-        float noiseEdge = vnoise(vec2(angle * 4.0 - uTime * 2.0, fresnel * 6.0));
-        float edgeGlow = smoothstep(0.72, 0.99, fresnel) * (0.15 + 0.25 * float(uHorizonState) / 4.0);
+        float shear = vnoise(vec2(angle * 6.0 - uTime * 2.4, fresnel * 8.0));
+        float stateAmp = 0.14 + 0.36 * (float(uHorizonState) / 4.0);
+        float edgeGlow = smoothstep(0.68, 0.995, fresnel) * stateAmp;
 
-        // Singularity core remains pitch-black even in critical state
-        vec3 edgeCol = mix(vec3(0.05, 0.01, 0.0), vec3(0.35, 0.08, 0.01), noiseEdge);
-        vec3 col = edgeCol * edgeGlow * (1.0 - smoothstep(0.0, 0.8, uCollapseProgress));
+        vec3 rimLow = vec3(0.08, 0.015, 0.002);
+        vec3 rimHigh = vec3(0.85, 0.34, 0.04);
+        vec3 edgeCol = mix(rimLow, rimHigh, shear * fresnel);
+        vec3 col = edgeCol * edgeGlow * (1.0 - smoothstep(0.0, 0.85, uCollapseProgress));
 
-        // Center must completely absorb light and occlude background
-        gl_FragColor = vec4(col, 1.0);
+        gl_FragColor = vec4(clamp(col, 0.0, 2.5), 1.0);
       }
     `,
     side: THREE.FrontSide,
@@ -173,9 +173,8 @@ export function createDarkSingularityMaterial(
 }
 
 /**
- * LAYER 2: EVENT HORIZON SHADER
- * Dynamic boundary with pulse, procedural distortion, radial gradient, animated noise,
- * and gravitational ripple. Driven by existing Final Collapse state.
+ * LAYER 2: EVENT HORIZON MAGNETOHYDRODYNAMIC BOUNDARY SHADER
+ * High-energy relativistic ergosphere ring with multi-scale plasma turbulence & frame dragging.
  */
 export function createEventHorizonMaterial(
   uniforms: CentralizedBlackHoleUniforms
@@ -198,6 +197,7 @@ export function createEventHorizonMaterial(
       uniform float uGravityStrength;
       uniform float uCollapseProgress;
       uniform int uHorizonState;
+      uniform int uQualityLevel;
       varying vec2 vUv;
       varying vec3 vWorldPosition;
 
@@ -208,29 +208,28 @@ export function createEventHorizonMaterial(
         float r = length(p) * 2.0;
         float angle = atan(p.y, p.x);
 
-        // Dynamic frequency & ripple based on horizon state (0: NORMAL to 4: COLLAPSING)
-        float speed = 1.8 + float(uHorizonState) * 1.5;
-        float rippleFreq = 6.0 + float(uHorizonState) * 4.0;
+        float speed = 2.0 + float(uHorizonState) * 1.4;
+        float rippleFreq = 6.0 + float(uHorizonState) * 3.5;
         float ripple = sin(angle * rippleFreq - uTime * speed + r * 14.0) * 0.5 + 0.5;
 
-        // Animated noise boundary
-        float noiseVal = vnoise(vec2(angle * 5.0 + uTime, r * 10.0 - uTime * 2.0));
+        float turb = uQualityLevel >= 2
+          ? fbm3(vec2(angle * 4.0 + uTime * 0.65, r * 10.0 - uTime * 2.2))
+          : vnoise(vec2(angle * 5.0 + uTime, r * 10.0 - uTime * 2.0));
 
-        // Thin sharp boundary ring profile
-        float ring = smoothstep(0.08, 0.55, r) * smoothstep(1.0, 0.65, r);
-        ring = pow(ring, 1.4);
+        // Feathered boundary profile (never hard polygon seams)
+        float ring = smoothstep(0.06, 0.48, r) * smoothstep(1.0, 0.58, r);
+        ring = pow(ring, 1.35);
 
-        // State-driven color gradient
-        vec3 colCinnabar = vec3(0.85, 0.08, 0.01);
-        vec3 colGold = vec3(1.0, 0.85, 0.22);
-        vec3 colHotWhite = vec3(1.0, 0.98, 0.92);
+        vec3 colCinnabar = vec3(0.92, 0.12, 0.01);
+        vec3 colGold = vec3(1.0, 0.82, 0.24);
+        vec3 colHotWhite = vec3(1.0, 0.97, 0.90);
 
         float stateFactor = clamp(float(uHorizonState) / 4.0, 0.0, 1.0);
-        vec3 col = mix(colCinnabar, colGold, ripple * 0.7 + noiseVal * 0.3);
-        col = mix(col, colHotWhite, pow(ripple, 4.0) * stateFactor * 0.8);
+        vec3 col = mix(colCinnabar, colGold, ripple * 0.55 + turb * 0.45);
+        col = mix(col, colHotWhite, pow(ripple * turb, 2.2) * (0.45 + stateFactor * 0.65));
 
-        float alpha = ring * (0.65 + 0.35 * ripple) * (0.75 + stateFactor * 0.45);
-        gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
+        float alpha = ring * (0.55 + 0.45 * turb) * (0.72 + stateFactor * 0.35);
+        gl_FragColor = vec4(clamp(col, 0.0, 3.2), clamp(alpha, 0.0, 1.0));
       }
     `,
     transparent: true,
@@ -241,9 +240,8 @@ export function createEventHorizonMaterial(
 }
 
 /**
- * LAYER 3: GRAVITATIONAL LENSING SHADER
- * Screen/world-space radial distortion + chromatic aberration + radial falloff.
- * Increases with gravitational intensity (subtle early, extreme during Events 35-40).
+ * LAYER 3: GRAVITATIONAL LENSING & EINSTEIN HALO SHADER
+ * Simulates spacetime curvature, double-caustic Einstein glow, and gravitational redshift dispersion.
  */
 export function createGravitationalLensingMaterial(
   uniforms: CentralizedBlackHoleUniforms
@@ -276,28 +274,30 @@ export function createGravitationalLensingMaterial(
         vec3 viewDir = normalize(vViewPosition);
 
         float NdotV = abs(dot(normal, viewDir));
-        float fresnel = 1.0 - NdotV;
-        fresnel = pow(fresnel, 2.6);
+        float limb = clamp(1.0 - NdotV, 0.0, 1.0);
 
-        // Angular shear
+        // Dual Einstein caustic ring + broad atmospheric spacetime warp glow
+        float broadFresnel = pow(limb, 2.8);
+        float einsteinCaustic = exp(-pow((limb - 0.84) * 9.5, 2.0));
+
         float angle = atan(normal.y, normal.x);
-        float warp = sin(angle * 8.0 - uTime * 2.0) * 0.15;
+        float warpWave = uQualityLevel >= 2
+          ? fbm3(vec2(angle * 3.0 - uTime * 0.4, limb * 6.0))
+          : 0.5 + 0.5 * sin(angle * 8.0 - uTime * 1.8);
 
-        // Chromatic aberration split (Red/Yellow/Amber)
-        float rOffset = fresnel * (1.0 + warp * 0.2);
-        float gOffset = fresnel * (1.0 + warp * 0.1);
-        float bOffset = fresnel * (1.0 - warp * 0.1);
+        // Relativistic chromatic dispersion: golden-white caustic, amber-crimson outer redshift
+        vec3 colInnerCaustic = vec3(1.0, 0.92, 0.65);
+        vec3 colOuterShift = vec3(0.95, 0.28, 0.04);
+        vec3 lensColor = mix(colOuterShift, colInnerCaustic, clamp(einsteinCaustic * 0.85 + warpWave * 0.25, 0.0, 1.0));
 
-        vec3 lensColor;
-        lensColor.r = mix(0.95, 1.0, rOffset);
-        lensColor.g = mix(0.25, 0.88, gOffset);
-        lensColor.b = mix(0.02, 0.24, bOffset);
+        // Left-right Doppler asymmetry across the Einstein halo
+        float dopplerBias = 1.0 + 0.35 * (-normal.x);
+        lensColor *= dopplerBias;
 
-        // Controlled radial falloff
-        float intensity = uLensingStrength * (0.8 + uGravityStrength * 0.8);
-        float alpha = fresnel * clamp(intensity, 0.0, 0.85);
+        float intensity = (0.28 + uLensingStrength * 0.85) * (0.85 + uGravityStrength * 0.65);
+        float alpha = (broadFresnel * 0.45 + einsteinCaustic * 0.68) * (0.75 + 0.25 * warpWave) * clamp(intensity, 0.0, 0.95);
 
-        gl_FragColor = vec4(lensColor, alpha);
+        gl_FragColor = vec4(clamp(lensColor, 0.0, 3.5), clamp(alpha, 0.0, 0.88));
       }
     `,
     transparent: true,
@@ -308,9 +308,12 @@ export function createGravitationalLensingMaterial(
 }
 
 /**
- * LAYER 4: PROCEDURAL ACCRETION DISK SHADER
- * Procedural accretion disk using UV rotation, procedural noise, FBM/turbulence,
- * radial falloff, angular distortion, emission, non-uniform flow bands, and Sagittarius A* red/yellow palette.
+ * LAYER 4: PROCEDURAL RELATIVISTIC ACCRETION DISK & LENSED EINSTEIN ARC SHADER
+ * Features:
+ * - Differential Keplerian rotation v(r) ~ r^(-1.35)
+ * - Magnetorotational Instability (MRI) sheared FBM spiral plasma filaments
+ * - Physically fixed View-Space Relativistic Doppler Beaming (approaching limb incandescent golden-white, receding limb crimson-redshifted)
+ * - Active uIsLensed Einstein halo shaping so upper & lower bent arcs wrap around the black hole shadow without flat intersections
  */
 export function createProceduralAccretionDiskMaterial(
   uniforms: CentralizedBlackHoleUniforms,
@@ -350,72 +353,90 @@ export function createProceduralAccretionDiskMaterial(
         float r = length(p) * 2.0;
         float theta = atan(p.y, p.x);
 
-        // 1. Keplerian differential rotation: v(r) ~ r^(-1.35)
-        float kepler = pow(clamp(r, 0.14, 1.0), -1.35);
-        float speed = uAccretionSpeed * (1.0 + uTidalStrength * 2.0);
-        float theta_rot = theta - uTime * 0.85 * speed * kepler;
+        // 1. Differential Keplerian orbital shear
+        float safeR = clamp(r, 0.14, 1.0);
+        float kepler = pow(safeR, -1.35);
+        float speed = uAccretionSpeed * (1.0 + uTidalStrength * 1.85);
+        float flowTime = uTime * 0.72 * speed;
+        float theta_rot = theta - flowTime * kepler;
 
-        // 2. Procedural flow bands with variable speeds and turbulence
-        float logR = log(r * 5.0 + 1.0);
-        float band1 = sin(theta_rot * 12.0 - logR * 16.0 + vnoise(vec2(logR * 6.0, theta_rot * 2.5)) * 4.0);
-        float band2 = sin(theta_rot * 26.0 + logR * 12.0 + vnoise(vec2(logR * 12.0, theta_rot * 5.0)) * 3.0);
-        float band3 = sin(theta_rot * 52.0 - logR * 28.0);
+        // 2. Magnetorotational Instability (MRI) spiral arms + domain-warped FBM turbulence
+        float logR = log(r * 5.5 + 1.0);
+        float spiral1 = sin(theta_rot * 10.0 - logR * 18.0 + vnoise(vec2(logR * 5.0, theta_rot * 2.2)) * 3.8);
+        float spiral2 = sin(theta_rot * 22.0 - logR * 30.0 + vnoise(vec2(logR * 10.0, theta_rot * 4.5)) * 2.6);
 
-        float striations = 0.0;
-        if (uQualityLevel >= 2) {
-          striations = band1 * 0.5 + band2 * 0.35 + band3 * 0.15;
-          // Additional FBM turbulence for High/Ultra tiers
-          float turb = fbm3(vec2(logR * 4.0, theta_rot * 3.0));
-          striations = mix(striations, turb, 0.35);
+        float filaments;
+        if (uQualityLevel >= 3) {
+          vec2 warpUv = vec2(logR * 4.2 - flowTime * 0.25, theta_rot * 2.6);
+          float turbA = fbm4(warpUv);
+          float turbB = fbm3(warpUv * 2.1 + vec2(turbA * 1.8, -turbA * 1.3));
+          float bands = spiral1 * 0.45 + spiral2 * 0.35 + (turbB * 2.0 - 1.0) * 0.55;
+          filaments = bands * 0.5 + 0.5;
+        } else if (uQualityLevel >= 2) {
+          float turb = fbm3(vec2(logR * 4.0, theta_rot * 2.8));
+          filaments = mix(spiral1 * 0.55 + spiral2 * 0.45, turb * 2.0 - 1.0, 0.38) * 0.5 + 0.5;
         } else if (uQualityLevel == 1) {
-          striations = band1 * 0.65 + band2 * 0.35;
+          filaments = (spiral1 * 0.65 + spiral2 * 0.35) * 0.5 + 0.5;
         } else {
-          // LOW mobile tier: single smooth harmonic
-          striations = band1 * 0.85 + 0.15;
+          filaments = spiral1 * 0.42 + 0.58;
         }
-        striations = striations * 0.5 + 0.5;
 
-        // 3. Relativistic Doppler Beaming (approaching side amplified, receding redder)
-        float doppler = 1.0 + 1.15 * (-sin(theta_rot));
-        doppler = clamp(doppler, 0.35, 2.5);
+        // Sharp plasma lane carving for realistic dark dust lanes between incandescent gas rings
+        float laneCarve = smoothstep(0.18, 0.88, filaments);
+        float fineDustGap = 1.0 - 0.32 * exp(-pow((r - 0.54) * 14.0, 2.0));
 
-        // 4. Multi-Layer Color Progression (Outer Dark Red -> Red -> Orange -> Yellow -> White-Hot)
-        vec3 colDust = vec3(0.12, 0.015, 0.0);       // Outer smoky boundary
-        vec3 colRed = vec3(0.75, 0.06, 0.0);        // Crimson accretion
-        vec3 colOrange = vec3(1.0, 0.30, 0.01);     // Incandescent orange
-        vec3 colYellow = vec3(1.0, 0.84, 0.15);     // Radiant golden-yellow
-        vec3 colWhite = vec3(1.0, 0.98, 0.92);      // White-hot inner rim
+        // 3. Relativistic Doppler Beaming (FIXED in view orientation so approaching left/right limb beams steadily)
+        float approachingFactor = -cos(theta + 0.35);
+        float dopplerBoost = clamp(1.0 + 0.85 * approachingFactor, 0.38, 2.15);
+
+        // 4. Blackbody Thermal Spectrum (Outer Smoked Ruby -> Crimson -> Molten Orange -> Golden Amber -> White-Hot Inner ISCO)
+        vec3 colDust = vec3(0.08, 0.01, 0.002);
+        vec3 colRed = vec3(0.76, 0.06, 0.005);
+        vec3 colOrange = vec3(1.0, 0.34, 0.02);
+        vec3 colYellow = vec3(1.0, 0.84, 0.22);
+        vec3 colWhiteHot = vec3(1.0, 0.98, 0.94);
+
+        // Shift temperature slightly hotter on Doppler-approaching side
+        float thermalShift = clamp((dopplerBoost - 1.0) * 0.14, -0.1, 0.16);
+        float rTemp = clamp(r - thermalShift, 0.0, 1.0);
 
         vec3 col;
-        if (r < 0.20) {
-          col = mix(colYellow, colWhite, smoothstep(0.08, 0.20, r));
-        } else if (r < 0.38) {
-          col = mix(colWhite, colYellow, smoothstep(0.20, 0.38, r));
-        } else if (r < 0.62) {
-          col = mix(colYellow, colOrange, smoothstep(0.38, 0.62, r));
-        } else if (r < 0.84) {
-          col = mix(colOrange, colRed, smoothstep(0.62, 0.84, r));
+        if (rTemp < 0.22) {
+          col = mix(colWhiteHot, colYellow, smoothstep(0.10, 0.22, rTemp));
+        } else if (rTemp < 0.42) {
+          col = mix(colYellow, colOrange, smoothstep(0.22, 0.42, rTemp));
+        } else if (rTemp < 0.70) {
+          col = mix(colOrange, colRed, smoothstep(0.42, 0.70, rTemp));
         } else {
-          col = mix(colRed, colDust, smoothstep(0.84, 1.0, r));
+          col = mix(colRed, colDust, smoothstep(0.70, 1.0, rTemp));
         }
 
-        // 5. Sagittarius A* 3 relativistic emission knots (EHT observed Doppler clumps)
-        float sgrAKnots = pow(0.5 + 0.5 * cos(3.0 * theta_rot + 0.85), 2.8);
-        float ringBand = smoothstep(0.10, 0.24, r) * smoothstep(0.60, 0.28, r);
-        col += mix(colOrange, colYellow, 0.85) * sgrAKnots * ringBand * (1.6 + uTidalStrength * 0.8);
+        // 5. EHT Sgr A* Relativistic Emission Knots orbiting along ISCO
+        float sgrAKnots = pow(0.5 + 0.5 * cos(3.0 * theta - uTime * 1.15 * speed), 3.0);
+        float iscoBand = smoothstep(0.08, 0.22, r) * smoothstep(0.55, 0.25, r);
+        col += mix(colOrange, colWhiteHot, 0.55) * sgrAKnots * iscoBand * (1.25 + uTidalStrength * 0.65);
 
-        // Apply striations & Doppler luminescence
-        col += mix(colOrange, colYellow, 0.65) * pow(striations, 2.4) * (0.95 + uTidalStrength * 1.2);
-        col *= doppler * uAccretionIntensity;
+        // Incandescent turbulent filament highlights
+        col += mix(colOrange, colYellow, 0.7) * pow(laneCarve, 2.1) * (0.75 + uTidalStrength * 0.85);
+        col *= dopplerBoost * uAccretionIntensity * fineDustGap;
 
-        // 6. Radial Alpha Falloff (sharp inner shadow, soft outer dissipation)
-        float alphaInner = smoothstep(0.08, 0.18, r);
-        float alphaOuter = smoothstep(1.0, 0.72, r);
-        float alpha = alphaInner * alphaOuter;
-        alpha *= (0.7 + 0.3 * striations);
-        alpha = clamp(alpha * doppler * (0.92 + uTidalStrength * 0.08), 0.0, 1.0);
+        // 6. Radial & Einstein Lensed Arc Shaping
+        float alphaInner = smoothstep(0.08, 0.20, r);
+        float alphaOuter = smoothstep(1.0, 0.64, r);
+        float lensedMask = 1.0;
 
-        gl_FragColor = vec4(col, alpha);
+        if (uIsLensed > 0.5) {
+          // Bent far-side halo: fades smoothly near the equator where it merges into the main disk
+          float archAngle = smoothstep(-0.15, 0.65, sin(theta));
+          float causticPeak = exp(-pow((r - 0.30) * 5.2, 2.0));
+          lensedMask = archAngle * (0.58 + 0.62 * causticPeak);
+          col *= (0.85 + causticPeak * 0.55);
+        }
+
+        float alpha = alphaInner * alphaOuter * lensedMask * (0.45 + 0.55 * laneCarve);
+        alpha = clamp(alpha * (0.72 + dopplerBoost * 0.24), 0.0, 0.96);
+
+        gl_FragColor = vec4(clamp(col, 0.0, 5.2), alpha);
       }
     `,
     transparent: true,
@@ -427,7 +448,7 @@ export function createProceduralAccretionDiskMaterial(
 
 /**
  * LAYER 5: INNER HOT RING / PHOTON SPHERE SHADER
- * Razor-sharp photon sphere ring with Doppler beaming, 3 Sgr A* emission knots, and high luminosity.
+ * Dual caustic photon sub-ring with EHT thermal emission lobes & view-space Doppler asymmetry.
  */
 export function createInnerHotRingMaterial(
   uniforms: CentralizedBlackHoleUniforms
@@ -449,21 +470,28 @@ export function createInnerHotRingMaterial(
       void main() {
         vec2 p = vUv - 0.5;
         float r = length(p) * 2.0;
-        float ring = smoothstep(0.1, 0.55, r) * smoothstep(1.0, 0.65, r);
         float angle = atan(p.y, p.x);
-        float shimmer = 0.8 + 0.2 * sin(angle * 8.0 - uTime * 4.0);
 
-        // 3-knot Doppler signature
-        float sgrAKnots = pow(0.5 + 0.5 * sin(angle * 3.0 - uTime * 3.2), 3.0);
+        // Sub-ring n=1 (razor edge) + n=2 (soft outer photon scatter)
+        float n1 = exp(-pow((r - 0.42) * 7.2, 2.0));
+        float n2 = exp(-pow((r - 0.66) * 5.0, 2.0)) * 0.55;
+        float ring = (n1 + n2) * smoothstep(0.08, 0.30, r) * smoothstep(1.0, 0.72, r);
+
+        float doppler = clamp(1.0 + 0.45 * (-cos(angle + 0.35)), 0.6, 1.55);
+        float shimmer = 0.82 + 0.18 * sin(angle * 10.0 - uTime * 3.8);
+        float sgrAKnots = pow(0.5 + 0.5 * sin(angle * 3.0 - uTime * 2.4), 3.0);
 
         vec3 colCore = vec3(1.0, 0.98, 0.92);
         vec3 colGold = vec3(1.0, 0.82, 0.18);
+        vec3 colAmber = vec3(1.0, 0.42, 0.05);
 
-        vec3 col = mix(colCore, colGold, r);
-        col += vec3(1.0, 0.88, 0.22) * sgrAKnots * 1.6;
-        col += vec3(1.0) * pow(shimmer, 3.0) * (0.5 + uTidalStrength);
+        vec3 col = mix(colCore, colGold, smoothstep(0.25, 0.65, r));
+        col = mix(col, colAmber, smoothstep(0.65, 0.95, r));
+        col += vec3(1.0, 0.90, 0.35) * sgrAKnots * 1.4;
+        col += vec3(1.0, 0.95, 0.85) * pow(shimmer, 3.0) * (0.35 + uTidalStrength * 0.8);
+        col *= doppler;
 
-        gl_FragColor = vec4(col, ring * shimmer * 0.98);
+        gl_FragColor = vec4(clamp(col, 0.0, 4.8), clamp(ring * shimmer * 0.96, 0.0, 1.0));
       }
     `,
     transparent: true,
@@ -475,8 +503,7 @@ export function createInnerHotRingMaterial(
 
 /**
  * LAYER 6: PROCEDURAL PLASMA STREAMS SHADER
- * Thin streams of plasma feeding the black hole: procedural curves + animated noise + additive material.
- * Spirals inward, fragments near horizon, colors dark red -> red -> orange -> yellow -> white.
+ * Smooth alpha-carved spiral plasma streams (zero jagged discard edges) accelerating into the horizon.
  */
 export function createPlasmaStreamsMaterial(
   uniforms: CentralizedBlackHoleUniforms
@@ -509,47 +536,43 @@ export function createPlasmaStreamsMaterial(
       ${GLSL_COMMON_NOISE}
 
       void main() {
-        // vUv.x represents inward distance along stream (0: outer, 1: inner horizon)
-        // vUv.y represents lateral stream width
         float inward = vUv.x;
         float lateral = abs(vUv.y - 0.5) * 2.0;
 
-        // Inward flow animation
-        float flow = inward * 16.0 - uTime * (3.5 + vSpeed * 2.5);
-        float noiseStream = vnoise(vec2(flow, vOffset * 10.0));
+        float flow = inward * 14.0 - uTime * (3.2 + vSpeed * 2.2);
+        float noiseStream = uQualityLevel >= 2
+          ? fbm3(vec2(flow, vOffset * 10.0 + lateral * 2.5))
+          : vnoise(vec2(flow, vOffset * 10.0));
 
-        // Stream width profile with thinning as matter accelerates
-        float width = smoothstep(1.0, 0.1, lateral);
+        float width = pow(smoothstep(1.0, 0.05, lateral), 1.4);
 
-        // Fragmentation near the horizon (high shear tearing)
-        float tearFactor = smoothstep(0.65, 0.95, inward) * (0.3 + uTidalStrength * 0.7);
-        float breakUp = vnoise(vec2(inward * 32.0, uTime * 4.0));
-        if (breakUp < tearFactor * 0.6) {
-          discard;
-        }
+        // Smooth tidal fragmentation alpha near horizon (no hard discard aliasing)
+        float tearFactor = smoothstep(0.60, 0.96, inward) * (0.35 + uTidalStrength * 0.65);
+        float breakUp = vnoise(vec2(inward * 28.0 - uTime * 3.5, vOffset * 17.0));
+        float tearMask = smoothstep(tearFactor * 0.55 - 0.12, tearFactor * 0.55 + 0.18, breakUp);
 
-        // Color progression: Dark Red -> Red -> Orange -> Yellow -> White-Hot
         vec3 colDarkRed = vec3(0.45, 0.03, 0.0);
-        vec3 colRed = vec3(0.85, 0.08, 0.0);
-        vec3 colOrange = vec3(1.0, 0.45, 0.02);
-        vec3 colYellow = vec3(1.0, 0.88, 0.18);
+        vec3 colRed = vec3(0.88, 0.10, 0.01);
+        vec3 colOrange = vec3(1.0, 0.46, 0.03);
+        vec3 colYellow = vec3(1.0, 0.88, 0.22);
         vec3 colWhite = vec3(1.0, 0.98, 0.94);
 
         vec3 col;
         if (inward < 0.25) {
           col = mix(colDarkRed, colRed, inward * 4.0);
         } else if (inward < 0.55) {
-          col = mix(colRed, colOrange, (inward - 0.25) * 3.33);
+          col = mix(colRed, colOrange, (inward - 0.25) * 3.333);
         } else if (inward < 0.82) {
-          col = mix(colOrange, colYellow, (inward - 0.55) * 3.7);
+          col = mix(colOrange, colYellow, (inward - 0.55) * 3.704);
         } else {
-          col = mix(colYellow, colWhite, (inward - 0.82) * 5.5);
+          col = mix(colYellow, colWhite, (inward - 0.82) * 5.556);
         }
 
-        col += vec3(0.8, 0.7, 0.3) * noiseStream * 0.4;
-        float alpha = width * (0.7 + 0.3 * noiseStream) * uPlasmaIntensity;
+        col += vec3(0.85, 0.72, 0.32) * noiseStream * 0.45;
+        float endFade = smoothstep(0.0, 0.1, inward) * smoothstep(1.0, 0.90, inward);
+        float alpha = width * tearMask * endFade * (0.65 + 0.35 * noiseStream) * uPlasmaIntensity;
 
-        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.95));
+        gl_FragColor = vec4(clamp(col, 0.0, 3.8), clamp(alpha, 0.0, 0.95));
       }
     `,
     transparent: true,
@@ -561,7 +584,7 @@ export function createPlasmaStreamsMaterial(
 
 /**
  * LAYER 7: PROCEDURAL GRAVITATIONAL RINGS SHADER
- * Controlled gravitational rings with different radius, opacity, distortion, rotation, and pulse animation.
+ * Concentric harmonic resonance waves around the Kerr ergosphere.
  */
 export function createGravitationalRingsMaterial(
   uniforms: CentralizedBlackHoleUniforms,
@@ -590,13 +613,10 @@ export function createGravitationalRingsMaterial(
         float r = length(p) * 2.0;
         float angle = atan(p.y, p.x);
 
-        // Subtle rotational pulsation
         float phase = float(uRingIndex) * 1.57;
-        float pulse = 0.5 + 0.5 * sin(angle * (4.0 + float(uRingIndex)) - uTime * (1.5 + float(uRingIndex) * 0.5) + phase);
+        float pulse = 0.5 + 0.5 * sin(angle * (4.0 + float(uRingIndex)) - uTime * (1.5 + float(uRingIndex) * 0.45) + phase);
+        float ring = smoothstep(0.10, 0.45, r) * smoothstep(1.0, 0.55, r);
 
-        float ring = smoothstep(0.12, 0.45, r) * smoothstep(1.0, 0.55, r);
-
-        // Ring color assignment based on ring index
         vec3 colGold = vec3(1.0, 0.82, 0.20);
         vec3 colAmber = vec3(1.0, 0.55, 0.05);
         vec3 colCrimson = vec3(0.92, 0.15, 0.02);
@@ -607,10 +627,10 @@ export function createGravitationalRingsMaterial(
         else if (uRingIndex == 2) col = colCrimson;
         else if (uRingIndex == 3) col = colViolet;
 
-        col += vec3(1.0, 0.9, 0.5) * pow(pulse, 3.0) * 0.7;
-        float alpha = ring * (0.2 + 0.35 * pulse) * (0.6 + uGravityStrength * 0.5);
+        col += vec3(1.0, 0.9, 0.5) * pow(pulse, 3.0) * 0.65;
+        float alpha = ring * (0.18 + 0.34 * pulse) * (0.55 + uGravityStrength * 0.5);
 
-        gl_FragColor = vec4(col, alpha);
+        gl_FragColor = vec4(clamp(col, 0.0, 3.2), clamp(alpha, 0.0, 0.9));
       }
     `,
     transparent: true,
@@ -622,9 +642,7 @@ export function createGravitationalRingsMaterial(
 
 /**
  * LAYER 8: REUSABLE PROCEDURAL SPAGHETTIFICATION FILAMENTS SHADER
- * Signature shader for Final Collapse.
- * Vertex displacement stretches geometry toward uBlackHolePosition.
- * Fragment shader paints layered energy (outer blue/purple -> middle cyan/blue-white -> inner orange/red -> core white-hot).
+ * Longitudinal tidal elongation pointing toward uBlackHolePosition with 4-band thermal plasma gradient.
  */
 export function createSpaghettificationFilamentMaterial(
   uniforms: CentralizedBlackHoleUniforms
@@ -646,20 +664,17 @@ export function createSpaghettificationFilamentMaterial(
         vUv = uv;
         vec4 worldPos = modelMatrix * vec4(position, 1.0);
         vec3 toSingularity = uBlackHolePosition - worldPos.xyz;
-        float dist = length(toSingularity);
-        vec3 dir = normalize(toSingularity);
+        float dist = max(length(toSingularity), 0.001);
+        vec3 dir = toSingularity / dist;
 
-        // Longitudinal tidal elongation pointing directly toward the singularity center
         float tidalForce = uSpaghettification * (1.0 + uTidalStrength * 2.0);
-        // Inverse square tidal gradient
         float stretchFactor = tidalForce * clamp(800.0 / max(dist, 100.0), 0.0, 15.0);
 
-        // Progressive longitudinal displacement
         vec3 displacedPos = position + dir * (uv.y * stretchFactor * 40.0);
 
-        // Micro-filament turbulence
         float wave = sin(uv.y * 32.0 - uTime * 8.0) * (2.0 * uSpaghettification);
-        displacedPos += cross(dir, vec3(0.0, 1.0, 0.0)) * wave;
+        vec3 sideAxis = normalize(cross(dir, abs(dir.y) > 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0)));
+        displacedPos += sideAxis * wave;
 
         vWorldPosition = (modelMatrix * vec4(displacedPos, 1.0)).xyz;
         vTidalDist = dist;
@@ -680,19 +695,14 @@ export function createSpaghettificationFilamentMaterial(
         float along = vUv.y;
         float lateral = abs(vUv.x - 0.5) * 2.0;
 
-        // Striated luminous filament ribbons
         float ribbon = vnoise(vec2(along * 24.0 - uTime * 6.0, lateral * 8.0));
-        float coreProfile = smoothstep(1.0, 0.15, lateral);
+        float coreProfile = smoothstep(1.0, 0.12, lateral);
+        float tipFade = smoothstep(0.0, 0.12, along) * smoothstep(1.0, 0.88, along);
 
-        // 4-Layer Energy Hierarchy:
-        // Outer: Dark Blue / Purple
-        // Middle: Cyan / Blue-White
-        // Inner: Fiery Orange / Red
-        // Tidal Core: Blinding White-Hot
-        vec3 colOuter = vec3(0.20, 0.05, 0.65);     // Dark blue/purple
-        vec3 colMiddle = vec3(0.35, 0.85, 1.0);     // Cyan/blue-white
-        vec3 colInner = vec3(1.0, 0.35, 0.02);      // Orange/red
-        vec3 colCore = vec3(1.0, 0.98, 0.95);       // White-hot
+        vec3 colOuter = vec3(0.20, 0.05, 0.65);
+        vec3 colMiddle = vec3(0.35, 0.85, 1.0);
+        vec3 colInner = vec3(1.0, 0.35, 0.02);
+        vec3 colCore = vec3(1.0, 0.98, 0.95);
 
         vec3 col;
         if (lateral > 0.65) {
@@ -704,9 +714,9 @@ export function createSpaghettificationFilamentMaterial(
         }
 
         col += vec3(0.8, 0.9, 1.0) * pow(ribbon, 2.5) * 0.7;
-        float alpha = coreProfile * (0.7 + 0.3 * ribbon) * uSpaghettification;
+        float alpha = coreProfile * tipFade * (0.7 + 0.3 * ribbon) * uSpaghettification;
 
-        gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
+        gl_FragColor = vec4(clamp(col, 0.0, 4.0), clamp(alpha, 0.0, 1.0));
       }
     `,
     transparent: true,
@@ -718,8 +728,7 @@ export function createSpaghettificationFilamentMaterial(
 
 /**
  * COSMIC DETONATION SHADER (EVENT 40)
- * Final shockwave expansion shader: radial expansion + procedural distortion + emission.
- * Colors: White Center -> Yellow -> Orange -> Red -> Transparent outer wave.
+ * Final shockwave expansion shader with zero-division NaN guard for HDR Bloom safety.
  */
 export function createCosmicDetonationMaterial(
   uniforms: CentralizedBlackHoleUniforms
@@ -749,37 +758,36 @@ export function createCosmicDetonationMaterial(
         vec2 p = vUv - 0.5;
         float r = length(p) * 2.0;
 
-        // Shockwave expansion ring profile
-        float blast = clamp(uDetonationProgress, 0.0, 1.0);
+        float blast = clamp(uDetonationProgress, 0.001, 1.0);
         float ringRadius = blast;
-        float ringWidth = 0.28 * (1.0 - blast * 0.5);
+        float ringWidth = max(0.04, 0.28 * (1.0 - blast * 0.5));
 
         float distFromWave = abs(r - ringRadius);
         float wave = smoothstep(ringWidth, 0.0, distFromWave);
 
-        // Procedural detonation turbulent fissures
         float angle = atan(p.y, p.x);
-        float shockTurb = vnoise(vec2(angle * 12.0 + uTime * 4.0, r * 16.0 - blast * 8.0));
+        float shockTurb = fbm3(vec2(angle * 10.0 + uTime * 3.5, r * 14.0 - blast * 7.0));
 
-        // Color ramp: White Center -> Yellow -> Orange -> Red -> Transparent outer wave
         vec3 colWhite = vec3(1.0, 1.0, 1.0);
         vec3 colYellow = vec3(1.0, 0.88, 0.22);
         vec3 colOrange = vec3(1.0, 0.42, 0.02);
         vec3 colRed = vec3(0.92, 0.08, 0.01);
 
+        float s1 = max(ringRadius * 0.30, 0.002);
+        float s2 = max(ringRadius * 0.35, 0.002);
         vec3 col;
         if (r < ringRadius * 0.3) {
-          col = mix(colWhite, colYellow, r / (ringRadius * 0.3));
+          col = mix(colWhite, colYellow, clamp(r / s1, 0.0, 1.0));
         } else if (r < ringRadius * 0.65) {
-          col = mix(colYellow, colOrange, (r - ringRadius * 0.3) / (ringRadius * 0.35));
+          col = mix(colYellow, colOrange, clamp((r - ringRadius * 0.3) / s2, 0.0, 1.0));
         } else {
-          col = mix(colOrange, colRed, (r - ringRadius * 0.65) / (ringRadius * 0.35));
+          col = mix(colOrange, colRed, clamp((r - ringRadius * 0.65) / s2, 0.0, 1.0));
         }
 
-        col += colWhite * pow(shockTurb, 3.0) * 0.8;
+        col += colWhite * pow(shockTurb, 2.8) * 0.85;
         float alpha = wave * (0.85 + 0.15 * shockTurb) * (1.0 - blast * blast);
 
-        gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
+        gl_FragColor = vec4(clamp(col, 0.0, 5.5), clamp(alpha, 0.0, 1.0));
       }
     `,
     transparent: true,

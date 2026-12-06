@@ -14,7 +14,6 @@ import {
   Medal,
   ChevronDown,
   ChevronUp,
-  Layers,
   Sparkles,
   X,
   Crown,
@@ -25,6 +24,9 @@ import {
   ShieldAlert,
   ShieldCheck,
   ArrowUpRight,
+  Layers,
+  Crosshair,
+  Gauge,
 } from 'lucide-react';
 import { sound } from '../game/audio';
 import { getShipConfig } from '../game/ships';
@@ -66,9 +68,10 @@ interface MainMenuProps {
   onPlayNormalRace?: () => void;
 }
 
+type DeckTab = 'ops' | 'racing' | 'frontiers' | 'workshop';
+
 export const MainMenu: React.FC<MainMenuProps> = ({
   playerName,
-  onUpdatePlayerName,
   onQuickMatch,
   onOpenCreateRoom,
   onOpenJoinRoom,
@@ -95,614 +98,894 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   onOpenConvoyGuardian,
   credits,
   playerLevel,
-  ping,
-  isConnected,
   currentShipId = 'vortex_nemesis',
   onStartGameMode,
   onPlayNormalRace,
 }) => {
+  const [activeTab, setActiveTab] = useState<DeckTab>('ops');
   const [showBriefing, setShowBriefing] = useState<boolean>(false);
   const [showMultiplayerModal, setShowMultiplayerModal] = useState<boolean>(false);
 
   const shipConfig = getShipConfig(currentShipId);
   const currentShipName = shipConfig?.name || 'Vortex Nemesis';
+  const topSpeedStat = Math.min(100, Math.round(((shipConfig?.topSpeed || 320) / 480) * 100));
+  const handlingStat = Math.min(100, Math.round(((shipConfig?.handling || 85) / 130) * 100));
+  const boostStat = Math.min(100, Math.round(((shipConfig?.boostPower || 90) / 145) * 100));
+
+  const triggerPlay = () => {
+    sound.playMenuClick();
+    if (onPlayNormalRace) {
+      onPlayNormalRace();
+    } else {
+      onQuickMatch();
+    }
+  };
+
+  const triggerMultiplayer = () => {
+    sound.playMenuClick();
+    if (onOpenMultiplayer) {
+      onOpenMultiplayer();
+    } else {
+      setShowMultiplayerModal(true);
+    }
+  };
+
+  const triggerJuggernaut = () => {
+    sound.playMenuClick();
+    if (onOpenJuggernautCombat) {
+      onOpenJuggernautCombat();
+    } else {
+      onStartJuggernaut?.();
+    }
+  };
 
   return (
-    <div className="absolute inset-0 z-20 flex flex-col justify-between p-3 sm:p-5 select-none overflow-y-auto pointer-events-none">
-      {/* Professional Aerospace Origin & Ownership Crest */}
-      <div className="w-full flex items-center justify-center pointer-events-none -mt-1 mb-2 px-2">
-        <div className="pointer-events-auto rounded-full p-[1px] bg-gradient-to-r from-orange-500/40 via-cyan-400/40 to-emerald-500/40 shadow-[0_0_25px_rgba(0,240,255,0.12),0_0_20px_rgba(255,140,30,0.10)] transition-all hover:shadow-[0_0_30px_rgba(0,240,255,0.22)]">
-          <div className="flex items-center flex-wrap justify-center gap-2.5 sm:gap-4 px-4 sm:px-6 py-1.5 sm:py-2 rounded-full bg-[#050b16]/90 backdrop-blur-xl border border-white/5 group">
-            {/* Origin Section: MADE IN INDIA */}
-            <div className="flex items-center gap-2">
-              <svg className="w-5 h-3.5 rounded-[2px] shadow-[0_0_8px_rgba(255,153,51,0.35)] border border-white/20" viewBox="0 0 24 16" fill="none" aria-label="Indian National Flag">
+    <div className="absolute inset-0 z-20 flex flex-col justify-between select-none overflow-y-auto vr-scroll pointer-events-none safe-pad">
+      {/* Lush Atmospheric Depth Backdrop — Eliminates Wash-Out While Preserving Live 3D World */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0"
+        style={{
+          background:
+            'radial-gradient(85% 60% at 15% 15%, rgba(56, 189, 248, 0.18) 0%, transparent 65%), radial-gradient(70% 55% at 88% 82%, rgba(99, 102, 241, 0.22) 0%, transparent 68%), linear-gradient(180deg, rgba(4, 7, 19, 0.84) 0%, rgba(6, 10, 26, 0.48) 38%, rgba(5, 8, 22, 0.64) 70%, rgba(4, 7, 18, 0.92) 100%)',
+        }}
+      />
+
+      <div className="relative z-10 w-full max-w-[1400px] mx-auto min-h-full flex flex-col justify-between px-3.5 py-3.5 sm:px-6 sm:py-5 gap-4">
+        {/* TOP HEADER */}
+        <header className="w-full flex flex-col gap-2 pointer-events-auto shrink-0">
+          <div className="w-full flex items-center justify-between gap-3">
+            {/* Brand Signature */}
+            <div className="flex items-center gap-4 min-w-0">
+              <div className="flex items-center gap-2.5 shrink-0">
+                <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-cyan-400 via-sky-500 to-indigo-600 p-[1px] shadow-[0_8px_22px_-6px_rgba(56,189,248,0.65)]">
+                  <div className="w-full h-full rounded-[11px] bg-[#060b1c] flex items-center justify-center">
+                    <svg className="w-4.5 h-4.5 text-cyan-300" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <path d="M12 2L20 19L12 15.5L4 19L12 2Z" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" />
+                      <circle cx="12" cy="11.5" r="1.8" fill="#38bdf8" />
+                    </svg>
+                  </div>
+                </div>
+                <span className="font-ui font-black tracking-[0.14em] text-base sm:text-lg text-white whitespace-nowrap">
+                  VOID-RIDER 3D
+                </span>
+              </div>
+
+              {/* Clean Unboxed Studio Signature (Desktop) */}
+              <div className="hidden lg:flex items-center gap-2.5 text-xs pl-3 border-l border-white/15">
+                <svg className="w-4 h-3 rounded-[2px] border border-white/25 shrink-0" viewBox="0 0 24 16" fill="none" aria-label="Indian National Flag">
+                  <rect width="24" height="5.33" fill="#FF9933" />
+                  <rect y="5.33" width="24" height="5.33" fill="#FFFFFF" />
+                  <rect y="10.67" width="24" height="5.33" fill="#138808" />
+                  <circle cx="12" cy="8" r="2.1" stroke="#000080" strokeWidth="0.6" fill="none" />
+                  <circle cx="12" cy="8" r="0.55" fill="#000080" />
+                </svg>
+                <span className="font-ui font-semibold tracking-[0.12em] bg-gradient-to-r from-orange-200 via-white to-emerald-200 bg-clip-text text-transparent whitespace-nowrap">
+                  MADE IN INDIA
+                </span>
+                <span aria-hidden="true" className="text-slate-500">·</span>
+                <span className="inline-flex items-center gap-1.5 font-sans font-semibold text-amber-200 whitespace-nowrap">
+                  <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span>OWNER: ADITYA</span>
+                </span>
+              </div>
+            </div>
+
+            {/* Pilot Info + Settings */}
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="hidden md:flex items-center gap-2.5 text-xs font-mono tabular-nums text-slate-300 mr-1">
+                <span className="text-cyan-300 font-semibold whitespace-nowrap">Level {playerLevel}</span>
+                <span aria-hidden="true" className="text-slate-600">·</span>
+                <span className="text-amber-300 font-semibold whitespace-nowrap">{credits.toLocaleString()} CR</span>
+              </div>
+
+              <button
+                onClick={() => {
+                  sound.playMenuClick();
+                  onOpenProfile();
+                }}
+                className="vr-glass-tile rounded-xl min-h-[40px] px-3.5 py-1.5 flex items-center gap-2 text-left transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+              >
+                <User className="w-4 h-4 text-sky-300 shrink-0" />
+                <span className="text-xs font-sans font-semibold text-white whitespace-nowrap max-w-[110px] sm:max-w-[150px] truncate">
+                  {playerName}
+                </span>
+              </button>
+
+              <button
+                onClick={() => {
+                  sound.playMenuClick();
+                  onOpenSettings();
+                }}
+                className="vr-glass-tile rounded-xl min-h-[40px] min-w-[40px] flex items-center justify-center text-slate-200 hover:text-white transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                title="Settings"
+                aria-label="Open Settings"
+              >
+                <Settings className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Balanced Mobile Creator Line */}
+          <div className="flex lg:hidden items-center justify-between gap-2 text-[11px] px-0.5 text-slate-300">
+            <div className="flex items-center gap-2 min-w-0">
+              <svg className="w-4 h-2.5 rounded-[1px] border border-white/25 shrink-0" viewBox="0 0 24 16" fill="none" aria-label="Indian National Flag">
                 <rect width="24" height="5.33" fill="#FF9933" />
                 <rect y="5.33" width="24" height="5.33" fill="#FFFFFF" />
                 <rect y="10.67" width="24" height="5.33" fill="#138808" />
-                <circle cx="12" cy="8" r="2.2" stroke="#000080" strokeWidth="0.6" fill="none" />
-                <circle cx="12" cy="8" r="0.6" fill="#000080" />
+                <circle cx="12" cy="8" r="2.1" stroke="#000080" strokeWidth="0.6" fill="none" />
+                <circle cx="12" cy="8" r="0.55" fill="#000080" />
               </svg>
-              <span className="font-ui font-black uppercase tracking-[0.2em] text-xs sm:text-sm bg-gradient-to-r from-orange-400 via-amber-200 to-emerald-400 bg-clip-text text-transparent drop-shadow-[0_0_10px_rgba(255,153,51,0.35)]">
+              <span className="font-sans font-semibold tracking-wider bg-gradient-to-r from-orange-200 via-white to-emerald-200 bg-clip-text text-transparent whitespace-nowrap">
                 MADE IN INDIA
               </span>
-            </div>
-
-            {/* Cyber Divider */}
-            <span className="hidden sm:inline-block h-3.5 w-[1px] bg-gradient-to-b from-transparent via-cyan-400/50 to-transparent" />
-
-            {/* Owner Section: ADITYA */}
-            <div className="flex items-center gap-1.5">
-              <Crown className="w-3.5 h-3.5 text-amber-400 fill-amber-400/30 drop-shadow-[0_0_8px_rgba(251,191,36,0.8)]" />
-              <span className="text-[10px] sm:text-xs font-mono tracking-[0.2em] text-amber-300/90 font-bold uppercase">
-                OWNER:
-              </span>
-              <span className="font-ui font-black uppercase tracking-[0.16em] text-xs sm:text-sm text-white drop-shadow-[0_0_12px_rgba(255,255,255,0.7)] group-hover:text-amber-200 transition-colors">
-                ADITYA
-              </span>
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399] animate-pulse ml-1" title="Lead Architect Verified" />
-            </div>
-          </div>
-        </div>
-      </div>
-
-
-      {/* Top Bar Navigation & Status */}
-      <div className="flex items-center justify-between w-full max-w-6xl mx-auto pointer-events-auto">
-        {/* Node Online Status */}
-        <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-[#060e1c]/85 border border-cyan-500/40 shadow-[0_0_15px_rgba(0,240,255,0.18)] backdrop-blur-md">
-          <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 shadow-[0_0_8px_#00f0ff] animate-pulse" />
-          <span className="font-mono text-xs text-cyan-300 font-bold tracking-wider">
-            NODE ONLINE // SYNCED
-          </span>
-        </div>
-
-        {/* Pilot Profile & Settings Button */}
-        <div className="flex items-center gap-2.5">
-          <button
-            onClick={() => {
-              sound.playMenuClick();
-              onOpenProfile();
-            }}
-            className="flex items-center gap-2.5 px-3.5 py-1.5 rounded-xl bg-[#060e1c]/85 border border-slate-700/80 hover:border-cyan-400/80 transition-all text-left group shadow-lg backdrop-blur-md"
-          >
-            <span className="w-2.5 h-2.5 rounded-full bg-orange-500 shadow-[0_0_8px_#ff6600]" />
-            <div className="flex flex-col">
-              <span className="text-[9px] font-mono text-slate-400 uppercase tracking-wider leading-none">
-                PILOT PROFILE
-              </span>
-              <span className="text-xs font-ui font-black uppercase text-white tracking-wider leading-tight mt-0.5">
-                {playerName}
+              <span aria-hidden="true" className="text-slate-600">·</span>
+              <span className="inline-flex items-center gap-1 font-sans font-semibold text-amber-200 truncate">
+                <Crown className="w-3 h-3 text-amber-400 shrink-0" />
+                <span>OWNER: ADITYA</span>
               </span>
             </div>
-            <User className="w-4 h-4 text-cyan-400 ml-1 group-hover:scale-110 transition-transform" />
-          </button>
-
-          <button
-            onClick={() => {
-              sound.playMenuClick();
-              onOpenSettings();
-            }}
-            className="p-2 rounded-xl bg-[#060e1c]/85 border border-slate-700/80 hover:border-cyan-400 text-slate-300 hover:text-white transition-all shadow-lg backdrop-blur-md"
-            title="Settings"
-          >
-            <Settings className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
-
-      {/* Central Interactive Menu Hub */}
-      <div className="w-full max-w-[420px] mx-auto my-auto flex flex-col items-center text-center space-y-2.5 py-2 pointer-events-auto">
-        {/* Hyper-Circuit Badge */}
-        <div className="inline-flex items-center gap-1.5 px-4 py-1 rounded-full bg-[#050b14]/90 border border-cyan-500/50 shadow-[0_0_15px_rgba(0,240,255,0.25)] backdrop-blur-md">
-          <Zap className="w-3.5 h-3.5 text-cyan-400 fill-cyan-400" />
-          <span className="text-[10px] font-mono font-bold tracking-widest text-cyan-300 uppercase">
-            MULTIPLAYER 3D HYPER-CIRCUIT
-          </span>
-        </div>
-
-        {/* Title VOID-RIDER 3D */}
-        <h1 className="text-4xl sm:text-5xl font-black italic tracking-widest text-cyan-400 uppercase drop-shadow-[0_0_22px_rgba(0,240,255,0.95)] font-ui">
-          VOID-RIDER 3D
-        </h1>
-
-        {/* Subtitle RACE BEYOND LIMITS */}
-        <div className="text-base sm:text-lg font-black italic tracking-widest text-fuchsia-400 uppercase drop-shadow-[0_0_15px_rgba(255,0,229,0.85)] font-ui -mt-2">
-          RACE BEYOND LIMITS
-        </div>
-
-        {/* Description Paragraph */}
-        <p className="text-xs text-slate-300 max-w-sm mx-auto leading-relaxed font-sans px-1">
-          High-velocity cosmic hyper-racing. Pilot anti-gravity interceptors, hit warp boost pads, collect tactical power-ups, and race online with up to 8 players.
-        </p>
-
-        {/* Giant Primary PLAY Button */}
-        <button
-          onClick={() => {
-            sound.playMenuClick();
-            if (onPlayNormalRace) {
-              onPlayNormalRace();
-            } else {
-              onQuickMatch();
-            }
-          }}
-          className="w-full py-3.5 px-6 rounded-xl bg-gradient-to-r from-cyan-400 via-blue-600 to-fuchsia-500 hover:opacity-95 active:scale-[0.98] transition-all text-white font-ui font-black text-lg tracking-widest uppercase flex items-center justify-center gap-2 shadow-[0_0_25px_rgba(0,240,255,0.45)] mt-1 group"
-        >
-          <Play className="w-5 h-5 fill-white group-hover:scale-110 transition-transform" />
-          <span>PLAY</span>
-        </button>
-
-        {/* 2-Column Action Grid (4 Rows) */}
-        <div className="grid grid-cols-2 gap-2 w-full pt-0.5">
-          {/* MULTIPLAYER */}
-          <button
-            onClick={() => {
-              sound.playMenuClick();
-              if (onOpenMultiplayer) {
-                onOpenMultiplayer();
-              } else {
-                setShowMultiplayerModal(true);
-              }
-            }}
-            className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-[#091222]/90 border border-cyan-500/40 hover:border-cyan-400 text-cyan-300 hover:text-white font-ui font-black text-xs uppercase tracking-wider transition-all hover:shadow-[0_0_15px_rgba(0,240,255,0.3)] active:scale-[0.98] backdrop-blur-md"
-          >
-            <Users className="w-3.5 h-3.5 text-cyan-400" />
-            <span>MULTIPLAYER</span>
-          </button>
-
-          {/* AI RACE */}
-          <button
-            onClick={() => {
-              sound.playMenuClick();
-              onOpenAIRace();
-            }}
-            className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-[#140b1e]/90 border border-fuchsia-500/40 hover:border-fuchsia-400 text-fuchsia-300 hover:text-white font-ui font-black text-xs uppercase tracking-wider transition-all hover:shadow-[0_0_15px_rgba(255,0,229,0.3)] active:scale-[0.98] backdrop-blur-md"
-          >
-            <Bot className="w-3.5 h-3.5 text-fuchsia-400" />
-            <span>AI RACE</span>
-          </button>
-
-          {/* TIME TRIAL */}
-          <button
-            onClick={() => {
-              sound.playMenuClick();
-              if (onStartGameMode) {
-                onStartGameMode('TIME_TRIAL');
-              } else {
-                onOpenGameModes();
-              }
-            }}
-            className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-[#091222]/90 border border-cyan-500/40 hover:border-cyan-400 text-cyan-300 hover:text-white font-ui font-black text-xs uppercase tracking-wider transition-all hover:shadow-[0_0_15px_rgba(0,240,255,0.3)] active:scale-[0.98] backdrop-blur-md"
-          >
-            <Timer className="w-3.5 h-3.5 text-cyan-400" />
-            <span>TIME TRIAL</span>
-          </button>
-
-          {/* SURVIVAL */}
-          <button
-            onClick={() => {
-              sound.playMenuClick();
-              if (onStartGameMode) {
-                onStartGameMode('SURVIVAL');
-              } else {
-                onOpenGameModes();
-              }
-            }}
-            className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-[#1a0a14]/90 border border-rose-500/40 hover:border-rose-400 text-rose-300 hover:text-white font-ui font-black text-xs uppercase tracking-wider transition-all hover:shadow-[0_0_15px_rgba(255,50,100,0.3)] active:scale-[0.98] backdrop-blur-md"
-          >
-            <Radio className="w-3.5 h-3.5 text-rose-400" />
-            <span>SURVIVAL</span>
-          </button>
-
-          {/* GARAGE */}
-          <button
-            onClick={() => {
-              sound.playMenuClick();
-              onOpenGarage();
-            }}
-            className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-[#091222]/90 border border-cyan-500/40 hover:border-cyan-400 text-cyan-300 hover:text-white font-ui font-black text-xs uppercase tracking-wider transition-all hover:shadow-[0_0_15px_rgba(0,240,255,0.3)] active:scale-[0.98] backdrop-blur-md"
-          >
-            <Wrench className="w-3.5 h-3.5 text-cyan-400" />
-            <span>GARAGE</span>
-          </button>
-
-          {/* MISSIONS */}
-          <button
-            onClick={() => {
-              sound.playMenuClick();
-              onOpenMissions();
-            }}
-            className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-[#091816]/90 border border-emerald-500/40 hover:border-emerald-400 text-emerald-300 hover:text-white font-ui font-black text-xs uppercase tracking-wider transition-all hover:shadow-[0_0_15px_rgba(0,255,150,0.3)] active:scale-[0.98] backdrop-blur-md"
-          >
-            <Trophy className="w-3.5 h-3.5 text-emerald-400" />
-            <span>MISSIONS</span>
-          </button>
-
-          {/* LEADERBOARDS */}
-          <button
-            onClick={() => {
-              sound.playMenuClick();
-              onOpenLeaderboards();
-            }}
-            className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-[#191408]/90 border border-amber-500/40 hover:border-amber-400 text-amber-300 hover:text-white font-ui font-black text-xs uppercase tracking-wider transition-all hover:shadow-[0_0_15px_rgba(255,180,0,0.3)] active:scale-[0.98] backdrop-blur-md"
-          >
-            <Medal className="w-3.5 h-3.5 text-amber-400" />
-            <span>LEADERBOARDS</span>
-          </button>
-
-          {/* SETTINGS */}
-          <button
-            onClick={() => {
-              sound.playMenuClick();
-              onOpenSettings();
-            }}
-            className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-[#091222]/90 border border-cyan-500/40 hover:border-cyan-400 text-cyan-300 hover:text-white font-ui font-black text-xs uppercase tracking-wider transition-all hover:shadow-[0_0_15px_rgba(0,240,255,0.3)] active:scale-[0.98] backdrop-blur-md"
-          >
-            <Settings className="w-3.5 h-3.5 text-cyan-400" />
-            <span>SETTINGS</span>
-          </button>
-
-          {/* SPACE HUB */}
-          <button
-            onClick={() => {
-              sound.playMenuClick();
-              onOpenSpaceHub?.();
-            }}
-            className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-[#061e26]/90 border border-teal-500/40 hover:border-teal-400 text-teal-300 hover:text-white font-ui font-black text-xs uppercase tracking-wider transition-all hover:shadow-[0_0_15px_rgba(20,184,166,0.3)] active:scale-[0.98] backdrop-blur-md"
-          >
-            <Radio className="w-3.5 h-3.5 text-teal-400" />
-            <span>SPACE HUB</span>
-          </button>
-
-          {/* CONVOY GUARDIAN — 7-Event Escort Mission */}
-          <button
-            onClick={() => {
-              sound.playMenuClick();
-              onOpenConvoyGuardian?.();
-            }}
-            className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-gradient-to-r from-[#041d1a]/95 via-[#062923]/95 to-[#041d1a]/95 border border-teal-500/50 hover:border-emerald-400 text-teal-300 hover:text-white font-ui font-black text-xs uppercase tracking-wider transition-all hover:shadow-[0_0_18px_rgba(20,184,166,0.35)] active:scale-[0.98] backdrop-blur-md"
-          >
-            <ShieldCheck className="w-3.5 h-3.5 text-teal-400 animate-pulse" />
-            <span>CONVOY GUARDIAN</span>
-          </button>
-
-          {/* STORY CAMPAIGN */}
-          <button
-            onClick={() => {
-              sound.playMenuClick();
-              onOpenStory?.();
-            }}
-            className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-[#1d0922]/90 border border-pink-500/40 hover:border-pink-400 text-pink-300 hover:text-white font-ui font-black text-xs uppercase tracking-wider transition-all hover:shadow-[0_0_15px_rgba(236,72,153,0.3)] active:scale-[0.98] backdrop-blur-md"
-          >
-            <Globe className="w-3.5 h-3.5 text-pink-400" />
-            <span>STORY</span>
-          </button>
-
-          {/* INTO UNKNOWN — additive seven-frontier entry; existing menu entries remain intact */}
-          <button
-            onClick={() => {
-              sound.playMenuClick();
-              onOpenIntoUnknown?.();
-            }}
-            className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-gradient-to-r from-[#071b2b]/95 via-[#16102d]/95 to-[#250b2a]/95 border border-cyan-400/60 hover:border-fuchsia-400 text-white hover:text-cyan-100 font-ui font-black text-xs uppercase tracking-wider transition-all hover:shadow-[0_0_18px_rgba(34,211,238,0.2)] active:scale-[0.98] backdrop-blur-md"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-cyan-300" />
-            <span>INTO UNKNOWN · 7 FRONTIERS</span>
-          </button>
-
-          {/* CHAMPIONSHIP CUPS */}
-          <button
-            onClick={() => {
-              sound.playMenuClick();
-              onOpenChampionship?.();
-            }}
-            className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-[#1f1205]/90 border border-amber-500/50 hover:border-amber-400 text-amber-300 hover:text-white font-ui font-black text-xs uppercase tracking-wider transition-all hover:shadow-[0_0_15px_rgba(251,191,36,0.4)] active:scale-[0.98] backdrop-blur-md"
-          >
-            <Trophy className="w-3.5 h-3.5 text-amber-400" />
-            <span>CHAMPIONSHIP</span>
-          </button>
-
-          {/* TRACK BUILDER */}
-          <button
-            onClick={() => {
-              sound.playMenuClick();
-              onOpenTrackBuilder?.();
-            }}
-            className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-[#031d28]/90 border border-cyan-500/50 hover:border-cyan-400 text-cyan-300 hover:text-white font-ui font-black text-xs uppercase tracking-wider transition-all hover:shadow-[0_0_15px_rgba(0,240,255,0.4)] active:scale-[0.98] backdrop-blur-md"
-          >
-            <Wrench className="w-3.5 h-3.5 text-cyan-400" />
-            <span>TRACK BUILDER</span>
-          </button>
-
-          {/* PILOT CYBERNETIC SKILLS */}
-          <button
-            onClick={() => {
-              sound.playMenuClick();
-              onOpenSkillTree?.();
-            }}
-            className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-[#081826]/90 border border-teal-500/50 hover:border-teal-400 text-teal-300 hover:text-white font-ui font-black text-xs uppercase tracking-wider transition-all hover:shadow-[0_0_15px_rgba(20,184,166,0.4)] active:scale-[0.98] backdrop-blur-md"
-          >
-            <Zap className="w-3.5 h-3.5 text-teal-400" />
-            <span>PILOT SKILLS</span>
-          </button>
-
-          {/* REPLAY THEATER */}
-          <button
-            onClick={() => {
-              sound.playMenuClick();
-              onOpenReplay?.();
-            }}
-            className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-[#1a0c24]/90 border border-purple-500/50 hover:border-purple-400 text-purple-300 hover:text-white font-ui font-black text-xs uppercase tracking-wider transition-all hover:shadow-[0_0_15px_rgba(168,85,247,0.4)] active:scale-[0.98] backdrop-blur-md"
-          >
-            <Film className="w-3.5 h-3.5 text-purple-400" />
-            <span>REPLAY THEATER</span>
-          </button>
-
-          {/* LIVERY & DECALS */}
-          <button
-            onClick={() => {
-              sound.playMenuClick();
-              onOpenLivery?.();
-            }}
-            className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-[#20081d]/90 border border-fuchsia-500/50 hover:border-fuchsia-400 text-fuchsia-300 hover:text-white font-ui font-black text-xs uppercase tracking-wider transition-all hover:shadow-[0_0_15px_rgba(217,70,239,0.4)] active:scale-[0.98] backdrop-blur-md"
-          >
-            <Palette className="w-3.5 h-3.5 text-fuchsia-400" />
-            <span>LIVERY STUDIO</span>
-          </button>
-
-          {/* ENDLESS HYPERSPACE GAUNTLET */}
-          <button
-            onClick={() => {
-              sound.playMenuClick();
-              onStartHyperspaceGauntlet?.();
-            }}
-            className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-gradient-to-r from-[#190c00] to-[#241100] border border-amber-500/60 hover:border-amber-400 text-amber-300 hover:text-white font-ui font-black text-xs uppercase tracking-wider transition-all hover:shadow-[0_0_18px_rgba(245,158,11,0.4)] active:scale-[0.98] backdrop-blur-md"
-          >
-            <Compass className="w-3.5 h-3.5 text-amber-400 animate-spin-slow" />
-            <span>HYPERSPACE GAUNTLET</span>
-          </button>
-
-          {/* SYNTHWAVE SEQUENCER STUDIO */}
-          <button
-            onClick={() => {
-              sound.playMenuClick();
-              onOpenSynthStudio?.();
-            }}
-            className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-[#091a26]/90 border border-cyan-500/50 hover:border-cyan-400 text-cyan-300 hover:text-white font-ui font-black text-xs uppercase tracking-wider transition-all hover:shadow-[0_0_15px_rgba(0,240,255,0.4)] active:scale-[0.98] backdrop-blur-md"
-          >
-            <Music className="w-3.5 h-3.5 text-cyan-400" />
-            <span>SYNTH STUDIO</span>
-          </button>
-
-          {/* JUGGERNAUT SPACE COMBAT (8-SHIP COMBAT MODES) */}
-          <button
-            onClick={() => {
-              sound.playMenuClick();
-              if (onOpenJuggernautCombat) {
-                onOpenJuggernautCombat();
-              } else {
-                onStartJuggernaut?.();
-              }
-            }}
-            className="col-span-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-gradient-to-r from-[#221200]/95 via-[#2b080c]/95 to-[#1c0006]/95 border border-red-500/70 hover:border-amber-400 text-amber-300 hover:text-white font-ui font-black text-xs uppercase tracking-wider transition-all hover:shadow-[0_0_22px_rgba(239,68,68,0.5)] active:scale-[0.98] backdrop-blur-md"
-          >
-            <ShieldAlert className="w-4 h-4 text-red-400 animate-pulse" />
-            <span>JUGGERNAUT SPACE COMBAT</span>
-            <span className="text-[9px] px-1.5 py-0.5 rounded bg-red-600/30 text-red-300 font-mono border border-red-500/40">
-              8-SHIPS
+            <span className="font-mono font-semibold text-amber-300 tabular-nums shrink-0 whitespace-nowrap">
+              Lv.{playerLevel} · {credits.toLocaleString()} CR
             </span>
-          </button>
+          </div>
+        </header>
+
+        {/* MAIN SHOWCASE LAYOUT */}
+        <div className="w-full lg:my-auto grid grid-cols-1 lg:grid-cols-[460px_1fr_360px] gap-4 sm:gap-5 items-start lg:items-center">
+          {/* LEFT STAGE: HERO LAUNCH & MODE EXPLORER */}
+          <section
+            aria-label="Flight Operations Console"
+            className="vr-glass-card rounded-3xl p-5 sm:p-6 space-y-5 pointer-events-auto w-full relative overflow-hidden"
+          >
+            {/* Soft Ambient Specular Glow Inside Hero Card */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-24 -right-24 w-56 h-56 rounded-full opacity-35 blur-3xl bg-cyan-400/40"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -bottom-24 -left-24 w-52 h-52 rounded-full opacity-25 blur-3xl bg-indigo-500/40"
+            />
+
+            {/* Hero Lockup */}
+            <div className="relative space-y-2">
+              <div className="flex items-center gap-2 text-xs font-sans font-medium text-sky-300">
+                <Zap className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                <span>Orbital Hyper-Circuit</span>
+                <span aria-hidden="true" className="text-slate-500">·</span>
+                <span className="text-slate-300">21 Game Modes</span>
+              </div>
+
+              <h1 className="text-3xl sm:text-4xl font-ui font-black tracking-tight bg-gradient-to-r from-white via-sky-100 to-cyan-200 bg-clip-text text-transparent leading-[1.12] [text-wrap:balance]">
+                Race Beyond Limits
+              </h1>
+
+              <p className="text-sm text-slate-300/95 leading-relaxed max-w-md">
+                Pilot anti-gravity interceptors across black-hole rifts, escort fleets, and 8-player galactic circuits.
+              </p>
+            </div>
+
+            {/* Primary Call-To-Action Row */}
+            <div className="relative grid grid-cols-[1fr_auto] gap-2.5">
+              <button
+                onClick={triggerPlay}
+                className="vr-cta-primary rounded-2xl min-h-[52px] px-6 py-3 text-[#030712] font-ui font-black text-sm sm:text-base tracking-wide flex items-center justify-center gap-2.5 transition-all duration-150 hover:brightness-110 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Play className="w-4 h-4 fill-[#030712] shrink-0" />
+                <span>Launch Race</span>
+              </button>
+
+              <button
+                onClick={() => {
+                  sound.playMenuClick();
+                  onOpenGameModes();
+                }}
+                className="vr-glass-tile rounded-2xl min-h-[52px] px-4 py-3 text-slate-100 hover:text-white font-sans font-semibold text-sm flex items-center justify-center gap-2 transition-all duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Layers className="w-4 h-4 text-sky-300 shrink-0" />
+                <span>21 Modes</span>
+              </button>
+            </div>
+
+            {/* Sleek Segmented Category Selector */}
+            <div
+              role="tablist"
+              aria-label="Game Categories"
+              className="relative grid grid-cols-4 gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/10"
+            >
+              {(
+                [
+                  { id: 'ops', label: 'Combat' },
+                  { id: 'racing', label: 'Racing' },
+                  { id: 'frontiers', label: 'Frontiers' },
+                  { id: 'workshop', label: 'Hangar' },
+                ] as { id: DeckTab; label: string }[]
+              ).map((tab) => {
+                const isActive = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => {
+                      sound.playMenuClick();
+                      setActiveTab(tab.id);
+                    }}
+                    className={`min-h-[38px] px-2 py-1.5 text-xs font-sans font-semibold rounded-lg transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                      isActive
+                        ? 'bg-gradient-to-b from-sky-400/25 to-cyan-500/15 text-white border border-sky-300/40 shadow-sm'
+                        : 'text-slate-400 hover:text-slate-100 border border-transparent'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Attractive Mode Grid */}
+            <div className="relative grid grid-cols-2 gap-2.5">
+              {activeTab === 'ops' && (
+                <>
+                  <button
+                    onClick={triggerMultiplayer}
+                    className="group vr-glass-tile rounded-2xl min-h-[60px] p-3 flex items-center gap-3 text-left transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.985] cursor-pointer"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-400/30 flex items-center justify-center shrink-0">
+                      <Users className="w-4 h-4 text-sky-300" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-[13px] font-sans font-bold text-white truncate group-hover:text-sky-200 transition-colors">
+                        Multiplayer
+                      </div>
+                      <div className="text-[11px] text-slate-400 truncate">Up to 8 pilots</div>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      sound.playMenuClick();
+                      onOpenAIRace();
+                    }}
+                    className="group vr-glass-tile rounded-2xl min-h-[60px] p-3 flex items-center gap-3 text-left transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.985] cursor-pointer"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center shrink-0">
+                      <Bot className="w-4 h-4 text-indigo-300" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-[13px] font-sans font-bold text-white truncate group-hover:text-indigo-200 transition-colors">
+                        AI Race
+                      </div>
+                      <div className="text-[11px] text-slate-400 truncate">Tactical rivals</div>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      sound.playMenuClick();
+                      onOpenConvoyGuardian?.();
+                    }}
+                    className="group vr-glass-tile rounded-2xl min-h-[60px] p-3 flex items-center gap-3 text-left transition-all duration-150 hover:-translate-y-0.5 hover:border-teal-400/45 active:scale-[0.985] cursor-pointer"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-teal-500/15 border border-teal-400/35 flex items-center justify-center shrink-0">
+                      <ShieldCheck className="w-4 h-4 text-teal-300" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-[13px] font-sans font-bold text-white truncate group-hover:text-teal-200 transition-colors">
+                        Convoy Guardian
+                      </div>
+                      <div className="text-[11px] text-teal-300/85 truncate">Escort fleet</div>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={triggerJuggernaut}
+                    className="group vr-glass-tile rounded-2xl min-h-[60px] p-3 flex items-center gap-3 text-left transition-all duration-150 hover:-translate-y-0.5 hover:border-rose-400/45 active:scale-[0.985] cursor-pointer"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-400/35 flex items-center justify-center shrink-0">
+                      <ShieldAlert className="w-4 h-4 text-rose-300" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-[13px] font-sans font-bold text-white truncate group-hover:text-rose-200 transition-colors">
+                        Juggernaut Combat
+                      </div>
+                      <div className="text-[11px] text-rose-300/85 truncate">8-ship assault</div>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      sound.playMenuClick();
+                      if (onStartGameMode) onStartGameMode('TIME_TRIAL');
+                      else onOpenGameModes();
+                    }}
+                    className="group vr-glass-tile rounded-xl min-h-[48px] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.985] cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Timer className="w-4 h-4 text-cyan-300 shrink-0" />
+                      <span className="text-xs font-sans font-semibold text-slate-100 truncate">Time Trial</span>
+                    </div>
+                    <ArrowUpRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-cyan-300 shrink-0 transition-colors" />
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      sound.playMenuClick();
+                      if (onStartGameMode) onStartGameMode('SURVIVAL');
+                      else onOpenGameModes();
+                    }}
+                    className="group vr-glass-tile rounded-xl min-h-[48px] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.985] cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Radio className="w-4 h-4 text-rose-300 shrink-0" />
+                      <span className="text-xs font-sans font-semibold text-slate-100 truncate">Survival</span>
+                    </div>
+                    <ArrowUpRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-rose-300 shrink-0 transition-colors" />
+                  </button>
+                </>
+              )}
+
+              {activeTab === 'racing' && (
+                <>
+                  <button
+                    onClick={() => {
+                      sound.playMenuClick();
+                      onOpenGameModes();
+                    }}
+                    className="group vr-glass-tile rounded-2xl min-h-[60px] p-3 flex items-center gap-3 text-left transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.985] cursor-pointer"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-400/30 flex items-center justify-center shrink-0">
+                      <Layers className="w-4 h-4 text-cyan-300" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-[13px] font-sans font-bold text-white truncate">All 21 Modes</div>
+                      <div className="text-[11px] text-slate-400 truncate">Black Hole &amp; more</div>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      sound.playMenuClick();
+                      onStartHyperspaceGauntlet?.();
+                    }}
+                    className="group vr-glass-tile rounded-2xl min-h-[60px] p-3 flex items-center gap-3 text-left transition-all duration-150 hover:-translate-y-0.5 hover:border-amber-400/45 active:scale-[0.985] cursor-pointer"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center shrink-0">
+                      <Compass className="w-4 h-4 text-amber-300" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-[13px] font-sans font-bold text-white truncate">Hyperspace</div>
+                      <div className="text-[11px] text-amber-300/85 truncate">Endless gauntlet</div>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      sound.playMenuClick();
+                      onOpenChampionship?.();
+                    }}
+                    className="group vr-glass-tile rounded-2xl min-h-[60px] p-3 flex items-center gap-3 text-left transition-all duration-150 hover:-translate-y-0.5 hover:border-amber-400/45 active:scale-[0.985] cursor-pointer"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center shrink-0">
+                      <Trophy className="w-4 h-4 text-amber-300" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-[13px] font-sans font-bold text-white truncate">Championship</div>
+                      <div className="text-[11px] text-slate-400 truncate">Circuit cups</div>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      sound.playMenuClick();
+                      onOpenAIRace();
+                    }}
+                    className="group vr-glass-tile rounded-2xl min-h-[60px] p-3 flex items-center gap-3 text-left transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.985] cursor-pointer"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center shrink-0">
+                      <Bot className="w-4 h-4 text-indigo-300" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-[13px] font-sans font-bold text-white truncate">AI Race</div>
+                      <div className="text-[11px] text-slate-400 truncate">Custom difficulty</div>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      sound.playMenuClick();
+                      if (onStartGameMode) onStartGameMode('TIME_TRIAL');
+                      else onOpenGameModes();
+                    }}
+                    className="group vr-glass-tile rounded-xl min-h-[48px] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.985] cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Timer className="w-4 h-4 text-cyan-300 shrink-0" />
+                      <span className="text-xs font-sans font-semibold text-slate-100 truncate">Time Trial</span>
+                    </div>
+                    <ArrowUpRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-cyan-300 shrink-0" />
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      sound.playMenuClick();
+                      if (onStartGameMode) onStartGameMode('SURVIVAL');
+                      else onOpenGameModes();
+                    }}
+                    className="group vr-glass-tile rounded-xl min-h-[48px] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.985] cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Radio className="w-4 h-4 text-rose-300 shrink-0" />
+                      <span className="text-xs font-sans font-semibold text-slate-100 truncate">Survival</span>
+                    </div>
+                    <ArrowUpRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-rose-300 shrink-0" />
+                  </button>
+                </>
+              )}
+
+              {activeTab === 'frontiers' && (
+                <>
+                  <button
+                    onClick={() => {
+                      sound.playMenuClick();
+                      onOpenIntoUnknown?.();
+                    }}
+                    className="col-span-2 group vr-glass-tile rounded-2xl min-h-[62px] p-3.5 flex items-center justify-between gap-3 text-left transition-all duration-150 hover:-translate-y-0.5 hover:border-violet-400/45 active:scale-[0.985] cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-violet-500/20 border border-violet-400/35 flex items-center justify-center shrink-0">
+                        <Sparkles className="w-4.5 h-4.5 text-violet-300" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs sm:text-[13px] font-sans font-bold text-white truncate">
+                          Into Unknown · 7 Frontiers
+                        </div>
+                        <div className="text-[11px] text-violet-200/80 truncate">
+                          Deep-space expeditions &amp; anomalies
+                        </div>
+                      </div>
+                    </div>
+                    <ArrowUpRight className="w-4 h-4 text-violet-300 shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      sound.playMenuClick();
+                      onOpenStory?.();
+                    }}
+                    className="group vr-glass-tile rounded-2xl min-h-[58px] p-3 flex items-center gap-3 text-left transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.985] cursor-pointer"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-pink-500/15 border border-pink-400/30 flex items-center justify-center shrink-0">
+                      <Globe className="w-4 h-4 text-pink-300" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-sans font-bold text-white truncate">Story</div>
+                      <div className="text-[11px] text-slate-400 truncate">Sector campaign</div>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      sound.playMenuClick();
+                      onOpenSpaceHub?.();
+                    }}
+                    className="group vr-glass-tile rounded-2xl min-h-[58px] p-3 flex items-center gap-3 text-left transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.985] cursor-pointer"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-teal-500/15 border border-teal-400/30 flex items-center justify-center shrink-0">
+                      <Radio className="w-4 h-4 text-teal-300" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-sans font-bold text-white truncate">Space Hub</div>
+                      <div className="text-[11px] text-teal-200/80 truncate">Orbital station</div>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      sound.playMenuClick();
+                      onOpenConvoyGuardian?.();
+                    }}
+                    className="vr-glass-tile rounded-xl min-h-[46px] px-3.5 py-2 flex items-center gap-2.5 text-left transition-all duration-150 hover:border-teal-400/45 active:scale-[0.985] cursor-pointer"
+                  >
+                    <ShieldCheck className="w-4 h-4 text-teal-300 shrink-0" />
+                    <span className="text-xs font-sans font-semibold text-slate-100 truncate">Convoy Guardian</span>
+                  </button>
+
+                  <button
+                    onClick={triggerJuggernaut}
+                    className="vr-glass-tile rounded-xl min-h-[46px] px-3.5 py-2 flex items-center gap-2.5 text-left transition-all duration-150 hover:border-rose-400/45 active:scale-[0.985] cursor-pointer"
+                  >
+                    <ShieldAlert className="w-4 h-4 text-rose-300 shrink-0" />
+                    <span className="text-xs font-sans font-semibold text-slate-100 truncate">Juggernaut</span>
+                  </button>
+                </>
+              )}
+
+              {activeTab === 'workshop' && (
+                <>
+                  <button
+                    onClick={() => {
+                      sound.playMenuClick();
+                      onOpenGarage();
+                    }}
+                    className="vr-glass-tile rounded-xl min-h-[46px] px-3.5 py-2 flex items-center gap-2.5 text-left transition-all duration-150 active:scale-[0.985] cursor-pointer"
+                  >
+                    <Wrench className="w-4 h-4 text-cyan-300 shrink-0" />
+                    <span className="text-xs font-sans font-semibold text-white truncate">Garage</span>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      sound.playMenuClick();
+                      onOpenLivery?.();
+                    }}
+                    className="vr-glass-tile rounded-xl min-h-[46px] px-3.5 py-2 flex items-center gap-2.5 text-left transition-all duration-150 active:scale-[0.985] cursor-pointer"
+                  >
+                    <Palette className="w-4 h-4 text-fuchsia-300 shrink-0" />
+                    <span className="text-xs font-sans font-semibold text-white truncate">Livery Studio</span>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      sound.playMenuClick();
+                      onOpenMissions();
+                    }}
+                    className="vr-glass-tile rounded-xl min-h-[46px] px-3.5 py-2 flex items-center gap-2.5 text-left transition-all duration-150 active:scale-[0.985] cursor-pointer"
+                  >
+                    <Trophy className="w-4 h-4 text-emerald-300 shrink-0" />
+                    <span className="text-xs font-sans font-semibold text-white truncate">Missions</span>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      sound.playMenuClick();
+                      onOpenLeaderboards();
+                    }}
+                    className="vr-glass-tile rounded-xl min-h-[46px] px-3.5 py-2 flex items-center gap-2.5 text-left transition-all duration-150 active:scale-[0.985] cursor-pointer"
+                  >
+                    <Medal className="w-4 h-4 text-amber-300 shrink-0" />
+                    <span className="text-xs font-sans font-semibold text-white truncate">Leaderboards</span>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      sound.playMenuClick();
+                      onOpenSkillTree?.();
+                    }}
+                    className="vr-glass-tile rounded-xl min-h-[46px] px-3.5 py-2 flex items-center gap-2.5 text-left transition-all duration-150 active:scale-[0.985] cursor-pointer"
+                  >
+                    <Zap className="w-4 h-4 text-teal-300 shrink-0" />
+                    <span className="text-xs font-sans font-semibold text-white truncate">Pilot Skills</span>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      sound.playMenuClick();
+                      onOpenTrackBuilder?.();
+                    }}
+                    className="vr-glass-tile rounded-xl min-h-[46px] px-3.5 py-2 flex items-center gap-2.5 text-left transition-all duration-150 active:scale-[0.985] cursor-pointer"
+                  >
+                    <Crosshair className="w-4 h-4 text-sky-300 shrink-0" />
+                    <span className="text-xs font-sans font-semibold text-white truncate">Track Builder</span>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      sound.playMenuClick();
+                      onOpenReplay?.();
+                    }}
+                    className="vr-glass-tile rounded-xl min-h-[46px] px-3.5 py-2 flex items-center gap-2.5 text-left transition-all duration-150 active:scale-[0.985] cursor-pointer"
+                  >
+                    <Film className="w-4 h-4 text-purple-300 shrink-0" />
+                    <span className="text-xs font-sans font-semibold text-white truncate">Replay Theater</span>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      sound.playMenuClick();
+                      onOpenSynthStudio?.();
+                    }}
+                    className="vr-glass-tile rounded-xl min-h-[46px] px-3.5 py-2 flex items-center gap-2.5 text-left transition-all duration-150 active:scale-[0.985] cursor-pointer"
+                  >
+                    <Music className="w-4 h-4 text-cyan-300 shrink-0" />
+                    <span className="text-xs font-sans font-semibold text-white truncate">Synth Studio</span>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      sound.playMenuClick();
+                      onOpenProfile();
+                    }}
+                    className="vr-glass-tile rounded-xl min-h-[46px] px-3.5 py-2 flex items-center gap-2.5 text-left transition-all duration-150 active:scale-[0.985] cursor-pointer"
+                  >
+                    <User className="w-4 h-4 text-indigo-300 shrink-0" />
+                    <span className="text-xs font-sans font-semibold text-white truncate">Profile</span>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      sound.playMenuClick();
+                      onOpenSettings();
+                    }}
+                    className="vr-glass-tile rounded-xl min-h-[46px] px-3.5 py-2 flex items-center gap-2.5 text-left transition-all duration-150 active:scale-[0.985] cursor-pointer"
+                  >
+                    <Settings className="w-4 h-4 text-slate-300 shrink-0" />
+                    <span className="text-xs font-sans font-semibold text-white truncate">Settings</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </section>
+
+          {/* Center Breathing Space for Live 3D World (Desktop) */}
+          <div className="hidden lg:flex flex-col items-center justify-end h-full min-h-[240px] pointer-events-none" aria-hidden="true" />
+
+          {/* RIGHT COLUMN: ACTIVE INTERCEPTOR + MORE LIKE THIS */}
+          <aside className="flex flex-col gap-3.5 pointer-events-auto w-full">
+            {/* Active Spacecraft Showcase Card */}
+            <div className="vr-glass-card rounded-3xl p-5 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-sans font-medium text-sky-300/90">
+                    Active Interceptor
+                  </div>
+                  <div className="text-base sm:text-lg font-ui font-bold text-white tracking-tight truncate mt-0.5">
+                    {currentShipName}
+                  </div>
+                </div>
+
+                <button
+                  onClick={() => {
+                    sound.playMenuClick();
+                    onOpenGarage();
+                  }}
+                  className="vr-glass-tile rounded-xl min-h-[38px] px-3.5 py-1.5 text-xs font-sans font-semibold text-sky-200 hover:text-white transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Shipyard &rarr;
+                </button>
+              </div>
+
+              {/* Clean Sleek Stat Meters */}
+              <div className="grid grid-cols-3 gap-3 text-xs font-sans tabular-nums">
+                <div>
+                  <div className="flex justify-between text-slate-400 mb-1.5 text-[11px]">
+                    <span>Speed</span>
+                    <span className="font-mono text-sky-300 font-semibold">{topSpeedStat}</span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-sky-400 to-cyan-300"
+                      style={{ width: `${topSpeedStat}%` }}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-slate-400 mb-1.5 text-[11px]">
+                    <span>Agility</span>
+                    <span className="font-mono text-emerald-300 font-semibold">{handlingStat}</span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-teal-400 to-emerald-300"
+                      style={{ width: `${handlingStat}%` }}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-slate-400 mb-1.5 text-[11px]">
+                    <span>Boost</span>
+                    <span className="font-mono text-amber-300 font-semibold">{boostStat}</span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-amber-400 to-orange-300"
+                      style={{ width: `${boostStat}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-2 border-t border-white/10">
+                <button
+                  onClick={() => {
+                    sound.playMenuClick();
+                    setShowBriefing((prev) => !prev);
+                  }}
+                  className="min-h-[36px] flex items-center gap-1.5 text-xs font-sans font-semibold text-sky-300 hover:text-white transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <Gauge className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                  <span>5-Feature Briefing</span>
+                  {showBriefing ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                </button>
+
+                <button
+                  onClick={() => {
+                    sound.playMenuClick();
+                    onOpenLivery?.();
+                  }}
+                  className="min-h-[36px] text-xs font-sans font-medium text-slate-300 hover:text-fuchsia-300 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  Livery &amp; Decals
+                </button>
+              </div>
+            </div>
+
+            {/* MORE LIKE THIS — Studio Showcase */}
+            <section
+              aria-label="More games from Aditya Studio"
+              className="vr-glass-card rounded-3xl p-4 sm:p-5 space-y-3"
+            >
+              <div className="flex items-baseline justify-between px-0.5">
+                <h2 className="text-xs font-ui font-bold tracking-[0.12em] text-white uppercase">
+                  More Like This
+                </h2>
+                <span className="text-[11px] font-sans text-slate-400">
+                  Aditya Studio <span aria-hidden="true" className="mx-1 text-slate-600">·</span> 2 Worlds
+                </span>
+              </div>
+
+              <div className="flex flex-col gap-2.5">
+                <a
+                  href="https://playduochess.ai.studio"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => sound.playMenuClick()}
+                  className="group relative flex w-full items-center justify-between gap-3 rounded-2xl vr-glass-tile p-3 text-left transition-all duration-150 hover:-translate-y-0.5 hover:border-amber-400/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                  aria-label="Play Duo Chess — Strategy & AI Chess"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-400/35 bg-amber-500/15 text-amber-300"
+                      aria-hidden="true"
+                    >
+                      <svg className="w-4.5 h-4.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M5 20h14" />
+                        <path d="M6.5 16.5h11l-1-6.5-4.5-4-4.5 4-1 6.5Z" />
+                        <path d="M12 6V3" />
+                        <path d="M10.5 4.5h3" />
+                      </svg>
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-[13px] font-sans font-bold text-slate-100 group-hover:text-amber-200 transition-colors truncate">
+                        Play Duo Chess
+                      </div>
+                      <div className="text-[11px] font-sans text-slate-400 truncate">
+                        <span className="text-amber-300 font-medium">Strategy &amp; AI</span>
+                        <span aria-hidden="true" className="mx-1 text-slate-600">·</span>
+                        <span className="font-mono text-[10px]">playduochess.ai.studio</span>
+                      </div>
+                    </div>
+                  </div>
+                  <ArrowUpRight className="w-4 h-4 text-slate-400 group-hover:text-amber-300 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                </a>
+
+                <a
+                  href="https://last-sanctuary-ultimate-survival-world.ai.studio"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => sound.playMenuClick()}
+                  className="group relative flex w-full items-center justify-between gap-3 rounded-2xl vr-glass-tile p-3 text-left transition-all duration-150 hover:-translate-y-0.5 hover:border-emerald-400/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                  aria-label="Last Sanctuary: Ultimate Survival World — Open-World Survival"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-400/35 bg-emerald-500/15 text-emerald-300"
+                      aria-hidden="true"
+                    >
+                      <ShieldCheck className="w-4.5 h-4.5" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-[13px] font-sans font-bold text-slate-100 group-hover:text-emerald-200 transition-colors truncate">
+                        Last Sanctuary: Ultimate Survival World
+                      </div>
+                      <div className="text-[11px] font-sans text-slate-400 truncate">
+                        <span className="text-emerald-300 font-medium">Survival World</span>
+                        <span aria-hidden="true" className="mx-1 text-slate-600">·</span>
+                        <span className="font-mono text-[10px]">last-sanctuary-ultimate-survival-world.ai.studio</span>
+                      </div>
+                    </div>
+                  </div>
+                  <ArrowUpRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-300 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                </a>
+              </div>
+            </section>
+          </aside>
         </div>
 
-        {/* Full-Width PROFILE Button */}
-        <button
-          onClick={() => {
-            sound.playMenuClick();
-            onOpenProfile();
-          }}
-          className="w-full py-2.5 px-4 rounded-xl bg-[#120b22]/90 border border-purple-500/40 hover:border-purple-400 text-purple-200 hover:text-white text-xs font-ui font-black uppercase tracking-wider flex items-center justify-center gap-2 hover:shadow-[0_0_15px_rgba(168,85,247,0.3)] transition-all active:scale-[0.98] backdrop-blur-md"
-        >
-          <User className="w-3.5 h-3.5 text-purple-400" />
-          <span>PROFILE</span>
-        </button>
-
-        {/* Current Interceptor Bar */}
-        <div className="w-full p-2.5 px-3.5 rounded-xl bg-[#070e1b]/90 border border-slate-800 flex items-center justify-between backdrop-blur-md shadow-md">
-          <div className="flex items-center gap-2.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-orange-500 shadow-[0_0_8px_#ff6600]" />
-            <div className="flex flex-col text-left">
-              <span className="text-[9px] font-mono text-slate-400 uppercase tracking-wider leading-none">
-                CURRENT INTERCEPTOR
-              </span>
-              <span className="text-xs font-ui font-black uppercase tracking-wider text-white leading-tight mt-0.5">
-                {currentShipName}
-              </span>
-            </div>
+        {/* SUBTLE BOTTOM CONTROLS & CREDITS BAR */}
+        <footer className="w-full flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] font-sans text-slate-400 pointer-events-auto shrink-0">
+          <div className="flex flex-wrap items-center gap-3">
+            <span><strong className="font-mono text-sky-300">W A S D</strong> Steer</span>
+            <span aria-hidden="true" className="text-slate-600">·</span>
+            <span><strong className="font-mono text-amber-300">Space</strong> Boost</span>
+            <span aria-hidden="true" className="text-slate-600">·</span>
+            <span><strong className="font-mono text-indigo-300">Shift</strong> Drift</span>
+            <span aria-hidden="true" className="text-slate-600">·</span>
+            <span><strong className="font-mono text-emerald-300">E</strong> Plasma Beam</span>
           </div>
 
-          <button
-            onClick={() => {
-              sound.playMenuClick();
-              onOpenGarage();
-            }}
-            className="text-[11px] font-ui font-bold text-cyan-400 hover:text-cyan-300 flex items-center gap-1 tracking-wider uppercase group"
-          >
-            <span>SHIPYARD</span>
-            <span className="group-hover:translate-x-0.5 transition-transform">&rarr;</span>
-          </button>
-        </div>
+          <div className="hidden sm:flex items-center gap-2">
+            <span className="text-amber-300 font-semibold">OWNER: ADITYA</span>
+            <span aria-hidden="true" className="text-slate-600">·</span>
+            <span className="bg-gradient-to-r from-orange-200 via-white to-emerald-200 bg-clip-text text-transparent font-semibold">
+              MADE IN INDIA
+            </span>
+          </div>
+        </footer>
+      </div>
 
-        {/* Collapsible 5-Feature Briefing Toggle Button */}
-        <button
-          onClick={() => {
-            sound.playMenuClick();
-            setShowBriefing(!showBriefing);
-          }}
-          className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-[#070e1b]/90 border border-cyan-500/40 hover:border-cyan-400 text-cyan-300 text-[10.5px] font-ui font-black uppercase tracking-widest shadow-lg transition-all backdrop-blur-md cursor-pointer"
-        >
-          <Globe className="w-3.5 h-3.5 text-cyan-400" />
-          <span>VIEW 5-FEATURE BRIEFING</span>
-          {showBriefing ? <ChevronUp className="w-3.5 h-3.5 ml-0.5" /> : <ChevronDown className="w-3.5 h-3.5 ml-0.5" />}
-        </button>
-
-        {/* 5-Feature Briefing Accordion Expansion */}
-        {showBriefing && (
-          <div className="w-full mt-3 transition-all animate-fadeIn">
+      {/* Expandable 5-Feature Briefing Overlay */}
+      {showBriefing && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md pointer-events-auto">
+          <div className="w-full max-w-6xl vr-glass-card rounded-3xl p-5 sm:p-7 max-h-[88dvh] overflow-y-auto vr-scroll animate-fadeIn">
+            <div className="flex items-center justify-between gap-4 pb-4 mb-5 border-b border-white/10">
+              <div>
+                <h2 className="text-base sm:text-lg font-ui font-bold text-white tracking-wide">
+                  Void-Rider 3D Systems Briefing
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Core racing physics, hazards, controls, and cross-platform optimization
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  sound.playMenuClick();
+                  setShowBriefing(false);
+                }}
+                className="vr-glass-tile rounded-xl min-h-[40px] min-w-[40px] flex items-center justify-center text-slate-300 hover:text-white cursor-pointer"
+                aria-label="Close Briefing"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
             <ShowcaseBento />
           </div>
-        )}
-
-        {/* More Like This — Cross-Title Studio Showcase */}
-        <section
-          aria-label="More games from Aditya Studio"
-          className="w-full pt-3 mt-1.5 border-t border-white/10"
-        >
-          <div className="flex items-baseline justify-between px-1 mb-2.5">
-            <h2 className="text-[11px] font-ui font-bold tracking-[0.16em] text-slate-200 uppercase">
-              More Like This
-            </h2>
-            <span className="text-[10px] font-sans text-slate-400 tracking-wide">
-              Aditya Studio <span aria-hidden="true" className="mx-1 text-slate-600">·</span> 2 Worlds
-            </span>
-          </div>
-
-          <div className="flex flex-col gap-2">
-            {/* Play Duo Chess */}
-            <a
-              href="https://playduochess.ai.studio"
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => sound.playMenuClick()}
-              className="group relative overflow-hidden flex w-full items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#070e1b]/90 p-2.5 text-left backdrop-blur-md transition-[transform,border-color,background-color,box-shadow] duration-150 hover:border-amber-400/50 hover:bg-[#0b1322]/95 hover:shadow-[0_8px_24px_-6px_rgba(245,158,11,0.22)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 active:scale-[0.99]"
-              aria-label="Play Duo Chess — Strategy & AI Chess"
-            >
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-4 top-0 h-px bg-gradient-to-r from-transparent via-amber-400/45 to-transparent opacity-60 transition-opacity duration-150 group-hover:opacity-100"
-              />
-              <div className="flex items-center gap-3 min-w-0">
-                <div
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-amber-400/25 bg-gradient-to-br from-amber-500/15 to-amber-900/10 text-amber-300 transition-transform duration-150 group-hover:scale-105"
-                  aria-hidden="true"
-                >
-                  <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M5 20h14" />
-                    <path d="M6.5 16.5h11l-1-6.5-4.5-4-4.5 4-1 6.5Z" />
-                    <path d="M12 6V3" />
-                    <path d="M10.5 4.5h3" />
-                    <circle cx="12" cy="12" r="1.25" fill="currentColor" stroke="none" />
-                  </svg>
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-ui font-bold tracking-wide text-slate-100 group-hover:text-amber-200 transition-colors truncate">
-                    Play Duo Chess
-                  </div>
-                  <div className="flex items-center gap-1.5 text-[10px] font-sans text-slate-400 truncate mt-0.5">
-                    <span className="text-amber-300/90 font-medium shrink-0">Strategy &amp; AI</span>
-                    <span aria-hidden="true" className="text-slate-600">·</span>
-                    <span className="font-mono text-[9.5px] text-slate-400 truncate">playduochess.ai.studio</span>
-                  </div>
-                </div>
-              </div>
-              <span
-                aria-hidden="true"
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 transition-all duration-150 group-hover:bg-amber-400/10 group-hover:text-amber-300"
-              >
-                <ArrowUpRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-              </span>
-            </a>
-
-            {/* Last Sanctuary: Ultimate Survival World */}
-            <a
-              href="https://last-sanctuary-ultimate-survival-world.ai.studio"
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => sound.playMenuClick()}
-              className="group relative overflow-hidden flex w-full items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#070e1b]/90 p-2.5 text-left backdrop-blur-md transition-[transform,border-color,background-color,box-shadow] duration-150 hover:border-emerald-400/50 hover:bg-[#091520]/95 hover:shadow-[0_8px_24px_-6px_rgba(16,185,129,0.22)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 active:scale-[0.99]"
-              aria-label="Last Sanctuary: Ultimate Survival World — Open-World Survival"
-            >
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-4 top-0 h-px bg-gradient-to-r from-transparent via-emerald-400/45 to-transparent opacity-60 transition-opacity duration-150 group-hover:opacity-100"
-              />
-              <div className="flex items-center gap-3 min-w-0">
-                <div
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-emerald-400/25 bg-gradient-to-br from-emerald-500/15 to-teal-900/10 text-emerald-300 transition-transform duration-150 group-hover:scale-105"
-                  aria-hidden="true"
-                >
-                  <ShieldCheck className="w-5 h-5" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-ui font-bold tracking-wide text-slate-100 group-hover:text-emerald-200 transition-colors truncate">
-                    Last Sanctuary: Ultimate Survival World
-                  </div>
-                  <div className="flex items-center gap-1.5 text-[10px] font-sans text-slate-400 truncate mt-0.5">
-                    <span className="text-emerald-300/90 font-medium shrink-0">Survival World</span>
-                    <span aria-hidden="true" className="text-slate-600">·</span>
-                    <span className="font-mono text-[9.5px] text-slate-400 truncate">last-sanctuary-ultimate-survival-world.ai.studio</span>
-                  </div>
-                </div>
-              </div>
-              <span
-                aria-hidden="true"
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 transition-all duration-150 group-hover:bg-emerald-400/10 group-hover:text-emerald-300"
-              >
-                <ArrowUpRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-              </span>
-            </a>
-          </div>
-        </section>
-      </div>
-
-      {/* Bottom Bar: Sync, Control Guidelines & Studio Signature */}
-      <div className="flex items-end justify-between w-full max-w-6xl mx-auto pointer-events-none">
-        <div className="text-left font-mono pointer-events-auto">
-          <div className="flex items-center gap-1.5 text-cyan-400 text-xs font-bold tracking-wider">
-            <Globe className="w-3.5 h-3.5 text-cyan-400" />
-            <span>AUTHORITATIVE 25HZ SYNC</span>
-          </div>
-          <div className="text-[10px] text-cyan-300/75 tracking-wider mt-0.5">
-            [WASD] DRIVE &middot; [SPACE] BOOST &middot; [SHIFT] DRIFT
-          </div>
         </div>
-
-        {/* Studio Signature Right Wing */}
-        <div className="text-right font-mono pointer-events-auto hidden sm:block">
-          <div className="flex items-center justify-end gap-2 text-xs tracking-wider">
-            <span className="flex items-center gap-1.5 text-slate-300 font-bold">
-              <span className="text-amber-400 text-[11px]">★</span>
-              <span className="text-slate-400 text-[10px]">OWNER:</span>
-              <span className="text-white font-ui font-black tracking-wider text-[11px]">ADITYA</span>
-            </span>
-            <span className="text-cyan-500/40">|</span>
-            <span className="bg-gradient-to-r from-orange-400 via-amber-200 to-emerald-400 bg-clip-text text-transparent font-bold tracking-widest text-[11px]">
-              MADE IN INDIA 🇮🇳
-            </span>
-          </div>
-          <div className="text-[9px] text-slate-500 tracking-wider mt-0.5">
-            SECTOR-IND // ORBITAL RACING PROTOCOL
-          </div>
-        </div>
-      </div>
+      )}
 
       {/* Multiplayer Sector Matchmaking Dialog */}
       {showMultiplayerModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm pointer-events-auto">
-          <div className="w-full max-w-md bg-slate-950 border border-cyan-500/40 rounded-2xl p-5 shadow-[0_0_30px_rgba(0,240,255,0.25)] text-left relative">
+          <div className="w-full max-w-md vr-glass-card rounded-3xl p-6 text-left relative animate-fadeIn">
             <button
               onClick={() => setShowMultiplayerModal(false)}
-              className="absolute top-4 right-4 text-slate-400 hover:text-white"
+              className="vr-glass-tile rounded-xl absolute top-4 right-4 min-h-[36px] min-w-[36px] flex items-center justify-center text-slate-300 hover:text-white cursor-pointer"
+              aria-label="Close Multiplayer Dialog"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
 
-            <div className="flex items-center gap-2 mb-3">
-              <Users className="w-5 h-5 text-cyan-400" />
-              <h2 className="text-lg font-ui font-black uppercase text-white tracking-wider">
+            <div className="flex items-center gap-2.5 mb-2">
+              <Users className="w-5 h-5 text-sky-300" />
+              <h2 className="text-base sm:text-lg font-ui font-bold text-white">
                 Multiplayer Hyper-Circuit
               </h2>
             </div>
-            <p className="text-xs text-slate-300 mb-4">
-              Engage with pilots across the galaxy or create a dedicated private sector code.
+            <p className="text-xs text-slate-300 mb-5 leading-relaxed">
+              Engage pilots across the galaxy or create a dedicated private sector code.
             </p>
 
             <div className="space-y-2.5">
@@ -711,10 +994,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   setShowMultiplayerModal(false);
                   onQuickMatch();
                 }}
-                className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 text-slate-950 font-ui font-black uppercase text-xs tracking-wider flex items-center justify-between hover:opacity-95 shadow-md"
+                className="w-full min-h-[48px] py-2.5 px-4 rounded-xl vr-cta-primary text-[#030712] font-ui font-bold text-xs flex items-center justify-between hover:brightness-110 cursor-pointer"
               >
-                <span>QUICK MATCH (AUTOMATIC FINDER)</span>
-                <Play className="w-4 h-4 fill-slate-950" />
+                <span>Quick Match</span>
+                <Play className="w-4 h-4 fill-[#030712]" />
               </button>
 
               <button
@@ -722,10 +1005,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   setShowMultiplayerModal(false);
                   onOpenCreateRoom();
                 }}
-                className="w-full py-2.5 px-4 rounded-xl bg-slate-900 border border-cyan-500/40 hover:border-cyan-400 text-cyan-300 font-ui font-black uppercase text-xs tracking-wider flex items-center justify-between hover:bg-cyan-950/40"
+                className="w-full min-h-[46px] py-2.5 px-4 vr-glass-tile rounded-xl text-sky-200 font-sans font-semibold text-xs flex items-center justify-between cursor-pointer"
               >
-                <span>CREATE PRIVATE SECTOR</span>
-                <Zap className="w-4 h-4 text-cyan-400" />
+                <span>Create Private Sector</span>
+                <Zap className="w-4 h-4 text-sky-300" />
               </button>
 
               <button
@@ -733,10 +1016,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   setShowMultiplayerModal(false);
                   onOpenJoinRoom();
                 }}
-                className="w-full py-2.5 px-4 rounded-xl bg-slate-900 border border-fuchsia-500/40 hover:border-fuchsia-400 text-fuchsia-300 font-ui font-black uppercase text-xs tracking-wider flex items-center justify-between hover:bg-fuchsia-950/40"
+                className="w-full min-h-[46px] py-2.5 px-4 vr-glass-tile rounded-xl text-indigo-200 font-sans font-semibold text-xs flex items-center justify-between cursor-pointer"
               >
-                <span>JOIN SECTOR CODE</span>
-                <Globe className="w-4 h-4 text-fuchsia-400" />
+                <span>Join Sector Code</span>
+                <Globe className="w-4 h-4 text-indigo-300" />
               </button>
             </div>
           </div>

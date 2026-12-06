@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { sound } from '../audio';
+import { proceduralPBR } from '../rendering/ProceduralPBRTextures';
 
 export type CosmicBiomeId =
   | 'CRYO_NEBULA'
@@ -166,15 +167,19 @@ export class CosmicEnvironmentDirector {
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
     const mat = new THREE.PointsMaterial({
-      size: 16,
+      size: 24,
+      map: proceduralPBR.getSoftGlowSprite(),
+      alphaTest: 0.005,
       vertexColors: true,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.52,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      fog: false,
     });
 
     this.mistParticles = new THREE.Points(geo, mat);
+    this.mistParticles.frustumCulled = false;
     this.mistGroup.add(this.mistParticles);
   }
 

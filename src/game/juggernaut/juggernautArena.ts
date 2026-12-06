@@ -13,6 +13,7 @@
  * - Clean open combat airspace: no scattered random cubes blocking starting positions
  */
 import * as THREE from 'three';
+import { proceduralPBR } from '../rendering/ProceduralPBRTextures';
 
 export interface ArenaObstacle {
   id: string;
@@ -106,9 +107,19 @@ export class JuggernautArena {
     this.hemiLight = new THREE.HemisphereLight(0x38bdf8, 0x090d16, 1.5);
     this.arenaGroup.add(this.hemiLight);
 
-    // Primary Solar Key Light from high azimuth: creates sharp glints on metallic floor panels
-    this.keyLight = new THREE.DirectionalLight(0xf8fafc, 2.5);
+    // Primary Solar Key Light from high azimuth: creates sharp glints and shadows on armored floor panels
+    this.keyLight = new THREE.DirectionalLight(0xfff7ed, 2.7);
     this.keyLight.position.set(700, 1500, 500);
+    this.keyLight.castShadow = true;
+    this.keyLight.shadow.mapSize.set(1024, 1024);
+    this.keyLight.shadow.camera.near = 200;
+    this.keyLight.shadow.camera.far = 3200;
+    this.keyLight.shadow.camera.left = -1200;
+    this.keyLight.shadow.camera.right = 1200;
+    this.keyLight.shadow.camera.top = 1200;
+    this.keyLight.shadow.camera.bottom = -1200;
+    this.keyLight.shadow.bias = -0.0004;
+    this.keyLight.shadow.normalBias = 0.04;
     this.arenaGroup.add(this.keyLight);
 
     // Cool secondary fill light from opposite angle to reveal side wall thickness
@@ -144,6 +155,9 @@ export class JuggernautArena {
     // A. Main Solid Cylinder Body: radius 1450 top, 1480 bottom, height 65
     // Centered at y = -32.5 so the top surface sits exactly at y = 0!
     // ----------------------------------------------------
+    const deckTex = proceduralPBR.getHangarDeckTextures(14, 14);
+    const hullTex = proceduralPBR.getHullArmorTextures(8, 2);
+
     const mainBodyGeo = new THREE.CylinderGeometry(
       this.platformRadius,
       this.rimRadius - 5,
@@ -153,13 +167,19 @@ export class JuggernautArena {
       false
     );
     const mainBodyMat = new THREE.MeshStandardMaterial({
-      color: 0x0f172a,
+      color: 0x162238,
+      map: deckTex.map,
+      normalMap: deckTex.normalMap,
+      normalScale: new THREE.Vector2(1.1, 1.1),
+      roughnessMap: deckTex.roughnessMap,
       metalness: 0.88,
-      roughness: 0.32,
+      roughness: 0.55,
+      envMapIntensity: 1.3,
       flatShading: false,
     });
     this.mainPlatformMesh = new THREE.Mesh(mainBodyGeo, mainBodyMat);
     this.mainPlatformMesh.position.set(0, -this.platformThickness / 2, 0);
+    this.mainPlatformMesh.receiveShadow = true;
     platformGroup.add(this.mainPlatformMesh);
 
     // ----------------------------------------------------
@@ -169,12 +189,18 @@ export class JuggernautArena {
     // 1. Central Reactor Core Hub (r = 0 to 280)
     const centerHubGeo = new THREE.CylinderGeometry(280, 290, 2.0, 64);
     const centerHubMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
+      color: 0x24334d,
+      normalMap: hullTex.normalMap,
+      normalScale: new THREE.Vector2(0.9, 0.9),
+      roughnessMap: hullTex.roughnessMap,
+      metalnessMap: hullTex.metalnessMap,
       metalness: 0.92,
-      roughness: 0.25,
+      roughness: 0.4,
+      envMapIntensity: 1.35,
     });
     const centerHub = new THREE.Mesh(centerHubGeo, centerHubMat);
     centerHub.position.set(0, 1.0, 0);
+    centerHub.receiveShadow = true;
     platformGroup.add(centerHub);
 
     // Central Core Aperture Generator Ring
@@ -216,13 +242,18 @@ export class JuggernautArena {
       const ringGeo = new THREE.RingGeometry(band.rInner, band.rOuter, 80, 2);
       const ringMat = new THREE.MeshStandardMaterial({
         color: band.color,
-        metalness: 0.85,
-        roughness: 0.35,
+        normalMap: deckTex.normalMap,
+        normalScale: new THREE.Vector2(0.8, 0.8),
+        roughnessMap: deckTex.roughnessMap,
+        metalness: 0.86,
+        roughness: 0.55,
         side: THREE.DoubleSide,
+        envMapIntensity: 1.25,
       });
       const ring = new THREE.Mesh(ringGeo, ringMat);
       ring.rotation.x = Math.PI / 2;
       ring.position.set(0, band.height, 0);
+      ring.receiveShadow = true;
       platformGroup.add(ring);
     });
 

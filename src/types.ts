@@ -141,7 +141,7 @@ export interface AIDebugTelemetry {
 }
 
 export type CameraMode = 'CHASE_NEAR' | 'CHASE_FAR' | 'COCKPIT' | 'WHOLE_BLACK_HOLE';
-export type GraphicsQuality = 'LOW' | 'MEDIUM' | 'HIGH';
+export type GraphicsQuality = 'LOW' | 'MEDIUM' | 'HIGH' | 'ULTRA';
 
 export interface AIRaceConfig {
   trackId: TrackId;

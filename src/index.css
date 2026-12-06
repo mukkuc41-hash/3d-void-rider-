@@ -5,24 +5,39 @@
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
+
+  --vr-obsidian: #02050d;
+  --vr-surface: rgba(3, 7, 17, 0.94);
+  --vr-surface-elevated: rgba(6, 13, 28, 0.96);
+  --vr-cyan: #00f0ff;
+  --vr-amber: #f59e0b;
+  --vr-crimson: #ef4444;
+  --vr-emerald: #10b981;
+  --vr-violet: #a855f7;
+  --vr-teal: #14b8a6;
 }
 
 @layer base {
   html, body, #root, main#main-content {
     width: 100%;
-    height: 100%;
+    height: 100vh;
+    height: 100dvh;
     margin: 0;
     padding: 0;
     overflow: hidden;
+    overscroll-behavior: none;
     touch-action: none;
     -webkit-overflow-scrolling: touch;
   }
+
   body {
-    background-color: #030712;
+    background-color: #02050d;
     color: #f8fafc;
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    letter-spacing: 0.005em;
     user-select: none;
     -webkit-user-select: none;
+    -webkit-touch-callout: none;
     touch-action: none;
   }
 }
@@ -47,21 +62,384 @@
 }
 
 .font-ui {
-  font-family: 'Orbitron', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: 'Orbitron', 'Plus Jakarta Sans', sans-serif;
 }
 
 .font-mono {
   font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* =========================================================================
+   HEAVY COMBAT AVIONICS GEOMETRY & ARMOR PLATING
+   ========================================================================= */
+.vr-cut-sm {
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+}
+
+.vr-cut-md {
+  clip-path: polygon(13px 0, 100% 0, 100% calc(100% - 13px), calc(100% - 13px) 100%, 0 100%, 0 13px);
+}
+
+.vr-cut-lg {
+  clip-path: polygon(
+    20px 0,
+    calc(50% - 44px) 0,
+    calc(50% - 36px) 5px,
+    calc(50% + 36px) 5px,
+    calc(50% + 44px) 0,
+    100% 0,
+    100% calc(100% - 20px),
+    calc(100% - 20px) 100%,
+    0 100%,
+    0 20px
+  );
+}
+
+.vr-cut-wing {
+  clip-path: polygon(16px 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%, 0 16px);
+}
+
+.vr-cut-blade {
+  clip-path: polygon(12px 0, 100% 0, calc(100% - 12px) 100%, 0 100%);
+}
+
+.vr-cut-hex {
+  clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 10px 100%, 0 50%);
+}
+
+/* Deep Carbon-Obsidian Armor Plates (prevents muddy haze bleed-through) */
+.vr-panel {
+  position: relative;
+  background:
+    linear-gradient(165deg, rgba(10, 20, 42, 0.95) 0%, rgba(3, 7, 17, 0.97) 58%, rgba(2, 5, 13, 0.98) 100%);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(0, 240, 255, 0.30);
+  box-shadow:
+    0 14px 38px -10px rgba(0, 0, 0, 0.92),
+    inset 0 1px 0 rgba(0, 240, 255, 0.20),
+    inset 0 -1px 0 rgba(2, 6, 17, 0.9);
+}
+
+.vr-panel-amber {
+  position: relative;
+  background:
+    linear-gradient(165deg, rgba(28, 17, 6, 0.95) 0%, rgba(9, 8, 16, 0.97) 62%, rgba(4, 6, 14, 0.98) 100%);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  box-shadow:
+    0 14px 38px -10px rgba(0, 0, 0, 0.92),
+    inset 0 1px 0 rgba(251, 191, 36, 0.24),
+    inset 0 0 18px -10px rgba(245, 158, 11, 0.22);
+}
+
+.vr-panel-crimson {
+  position: relative;
+  background:
+    linear-gradient(165deg, rgba(38, 8, 15, 0.95) 0%, rgba(12, 6, 14, 0.97) 62%, rgba(4, 5, 13, 0.98) 100%);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(239, 68, 68, 0.48);
+  box-shadow:
+    0 14px 38px -10px rgba(0, 0, 0, 0.92),
+    inset 0 1px 0 rgba(248, 113, 113, 0.26),
+    inset 0 0 22px -10px rgba(239, 68, 68, 0.26);
+}
+
+.vr-panel-teal {
+  position: relative;
+  background:
+    linear-gradient(165deg, rgba(6, 26, 32, 0.95) 0%, rgba(4, 10, 20, 0.97) 62%, rgba(2, 6, 14, 0.98) 100%);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(20, 184, 166, 0.42);
+  box-shadow:
+    0 14px 38px -10px rgba(0, 0, 0, 0.92),
+    inset 0 1px 0 rgba(45, 212, 191, 0.22),
+    inset 0 0 18px -10px rgba(20, 184, 166, 0.22);
+}
+
+.vr-panel-violet {
+  position: relative;
+  background:
+    linear-gradient(165deg, rgba(24, 9, 42, 0.95) 0%, rgba(7, 8, 20, 0.97) 62%, rgba(3, 6, 14, 0.98) 100%);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(168, 85, 247, 0.44);
+  box-shadow:
+    0 14px 38px -10px rgba(0, 0, 0, 0.92),
+    inset 0 1px 0 rgba(192, 132, 252, 0.24),
+    inset 0 0 18px -10px rgba(168, 85, 247, 0.24);
+}
+
+/* Razor-Edged Multi-Polarity Bevel Shell */
+.vr-bevel-frame {
+  position: relative;
+  background: linear-gradient(
+    135deg,
+    rgba(0, 240, 255, 0.78) 0%,
+    rgba(56, 189, 248, 0.26) 38%,
+    rgba(244, 63, 94, 0.34) 72%,
+    rgba(245, 158, 11, 0.72) 100%
+  );
+  padding: 1.5px;
+  box-shadow:
+    0 22px 54px -14px rgba(0, 0, 0, 0.96),
+    0 0 28px -10px rgba(0, 240, 255, 0.28);
+}
+
+.vr-bevel-frame-crimson {
+  position: relative;
+  background: linear-gradient(
+    135deg,
+    rgba(244, 63, 94, 0.85) 0%,
+    rgba(239, 68, 68, 0.25) 45%,
+    rgba(0, 240, 255, 0.55) 100%
+  );
+  padding: 1.5px;
+  box-shadow:
+    0 22px 54px -14px rgba(0, 0, 0, 0.96),
+    0 0 28px -10px rgba(239, 68, 68, 0.32);
+}
+
+.vr-bevel-inner {
+  position: relative;
+  background:
+    radial-gradient(120% 90% at 10% 0%, rgba(0, 240, 255, 0.08) 0%, transparent 55%),
+    radial-gradient(100% 80% at 95% 100%, rgba(239, 68, 68, 0.08) 0%, transparent 55%),
+    linear-gradient(170deg, rgba(4, 9, 22, 0.96) 0%, rgba(2, 5, 13, 0.98) 100%);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+}
+
+/* Carbon Armor Mesh + Subtle Tactical Scanline Overlay */
+.vr-grid-backdrop {
+  background-image:
+    linear-gradient(rgba(0, 240, 255, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 240, 255, 0.05) 1px, transparent 1px),
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.015) 0px,
+      rgba(255, 255, 255, 0.015) 1px,
+      transparent 1px,
+      transparent 4px
+    );
+  background-size: 24px 24px, 24px 24px, 100% 4px;
+}
+
+.vr-hazard-strip {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(245, 158, 11, 0.26) 0px,
+    rgba(245, 158, 11, 0.26) 6px,
+    transparent 6px,
+    transparent 12px
+  );
+}
+
+.vr-hazard-crimson {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(239, 68, 68, 0.32) 0px,
+    rgba(239, 68, 68, 0.32) 6px,
+    transparent 6px,
+    transparent 12px
+  );
+}
+
+/* Segmented Notched Bar Mask */
+.vr-segmented-mask {
+  -webkit-mask-image: repeating-linear-gradient(
+    90deg,
+    #000 0px,
+    #000 10px,
+    transparent 10px,
+    transparent 12px
+  );
+  mask-image: repeating-linear-gradient(
+    90deg,
+    #000 0px,
+    #000 10px,
+    transparent 10px,
+    transparent 12px
+  );
+}
+
+/* High-Intensity Trigger Glows */
+.vr-trigger-cyan {
+  background: linear-gradient(135deg, #22d3ee 0%, #00f0ff 42%, #0284c7 100%);
+  box-shadow:
+    0 0 26px -4px rgba(0, 240, 255, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    inset 0 -2px 0 rgba(3, 105, 161, 0.85);
+}
+
+.vr-trigger-crimson {
+  background: linear-gradient(135deg, #f43f5e 0%, #ef4444 48%, #991b1b 100%);
+  box-shadow:
+    0 0 26px -4px rgba(239, 68, 68, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+/* Attractive Sleek Frosted-Sapphire Glass Surfaces (Main Menu, Modals & HUD) */
+.vr-glass-card {
+  position: relative;
+  background: linear-gradient(
+    158deg,
+    rgba(13, 22, 46, 0.86) 0%,
+    rgba(7, 12, 29, 0.90) 52%,
+    rgba(4, 8, 20, 0.94) 100%
+  );
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(125, 211, 252, 0.18);
+  box-shadow:
+    0 24px 56px -16px rgba(0, 0, 0, 0.78),
+    0 0 1px 0 rgba(56, 189, 248, 0.25),
+    inset 0 1px 0 rgba(224, 242, 254, 0.16);
+}
+
+.vr-glass-modal {
+  position: relative;
+  background: linear-gradient(
+    162deg,
+    rgba(11, 19, 41, 0.94) 0%,
+    rgba(6, 10, 25, 0.96) 55%,
+    rgba(3, 6, 16, 0.98) 100%
+  );
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(125, 211, 252, 0.22);
+  box-shadow:
+    0 28px 72px -16px rgba(0, 0, 0, 0.88),
+    0 0 36px -12px rgba(56, 189, 248, 0.22),
+    inset 0 1px 0 rgba(224, 242, 254, 0.18);
+}
+
+.vr-glass-tile {
+  background: linear-gradient(
+    155deg,
+    rgba(18, 30, 60, 0.72) 0%,
+    rgba(9, 15, 35, 0.84) 100%
+  );
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  box-shadow:
+    0 8px 24px -10px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    background 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.vr-glass-tile:hover {
+  border-color: rgba(56, 189, 248, 0.48);
+  background: linear-gradient(
+    155deg,
+    rgba(24, 40, 78, 0.85) 0%,
+    rgba(12, 21, 48, 0.92) 100%
+  );
+  box-shadow:
+    0 12px 28px -10px rgba(0, 0, 0, 0.65),
+    0 0 20px -8px rgba(56, 189, 248, 0.25),
+    inset 0 1px 0 rgba(186, 230, 253, 0.16);
+}
+
+.vr-glass-hud {
+  background: linear-gradient(
+    160deg,
+    rgba(9, 17, 38, 0.88) 0%,
+    rgba(4, 8, 21, 0.93) 100%
+  );
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  box-shadow:
+    0 12px 30px -10px rgba(0, 0, 0, 0.78),
+    inset 0 1px 0 rgba(186, 230, 253, 0.16);
+}
+
+.vr-glass-reflection {
+  background: linear-gradient(
+    125deg,
+    rgba(255, 255, 255, 0.09) 0%,
+    rgba(255, 255, 255, 0.02) 28%,
+    transparent 52%
+  );
+}
+
+.vr-cta-primary {
+  background: linear-gradient(125deg, #38bdf8 0%, #22d3ee 46%, #60a5fa 100%);
+  box-shadow:
+    0 14px 34px -8px rgba(34, 211, 238, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.68),
+    inset 0 -2px 0 rgba(14, 116, 144, 0.42);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.vr-cta-primary:hover {
+  box-shadow:
+    0 18px 42px -8px rgba(34, 211, 238, 0.68),
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    inset 0 -2px 0 rgba(14, 116, 144, 0.45);
+}
+
+/* Custom sleek avionics scrollbars for modals and consoles */
+.vr-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.vr-scroll::-webkit-scrollbar-track {
+  background: rgba(2, 5, 13, 0.85);
+}
+.vr-scroll::-webkit-scrollbar-thumb {
+  background: rgba(56, 189, 248, 0.38);
+  border-radius: 9999px;
+}
+.vr-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(56, 189, 248, 0.68);
+}
+
+/* Sleek aerospace range slider */
+input[type="range"].vr-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  background: rgba(10, 18, 36, 0.95);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 9999px;
+  outline: none;
+}
+input[type="range"].vr-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  background: #38bdf8;
+  border: 2px solid #040814;
+  border-radius: 9999px;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.75);
+  cursor: pointer;
 }
 
 @keyframes fadeIn {
   from {
     opacity: 0;
-    transform: scale(0.97);
+    transform: translateY(6px) scale(0.988);
   }
   to {
     opacity: 1;
-    transform: scale(1);
+    transform: translateY(0) scale(1);
   }
 }
 
@@ -69,6 +447,66 @@
   animation: fadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes vrSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-vr-enter {
+  animation: vrSlideUp 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes spinSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-spin-slow {
+  animation: spinSlow 24s linear infinite;
+}
+
+@keyframes vrOrbitSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-vr-orbit {
+  animation: vrOrbitSlow 48s linear infinite;
+}
+
+.animate-vr-orbit-reverse {
+  animation: vrOrbitSlow 64s linear infinite reverse;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fadeIn,
+  .animate-vr-enter,
+  .animate-spin-slow,
+  .animate-vr-orbit,
+  .animate-vr-orbit-reverse,
+  .animate-pulse,
+  .animate-bounce,
+  .animate-spin {
+    animation: none !important;
+  }
+  * {
+    transition-duration: 0.01ms !important;
+  }
+}
 
 /* Submode 10 & Black Hole Mode clean responsive HUD styling */
 .bh-race-hud {

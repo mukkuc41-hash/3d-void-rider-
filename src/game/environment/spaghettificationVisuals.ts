@@ -1,5 +1,20 @@
 import * as THREE from 'three';
 import { sound } from '../audio';
+import { proceduralPBR } from '../rendering/ProceduralPBRTextures';
+
+const _spToBh = new THREE.Vector3();
+const _spDir = new THREE.Vector3();
+const _spUp = new THREE.Vector3(0, 1, 0);
+const _spRight = new THREE.Vector3();
+const _spOrthoUp = new THREE.Vector3();
+const _spCenterLine = new THREE.Vector3();
+const _spOffset = new THREE.Vector3();
+const _spPt = new THREE.Vector3();
+const _spCurrent = new THREE.Vector3();
+const _spToCenter = new THREE.Vector3();
+const _spPull = new THREE.Vector3();
+const _spSwirl = new THREE.Vector3();
+const _spUnitZ = new THREE.Vector3(0, 0, 1);
 
 /**
  * VOID-RIDER 3D — MASTER SPAGHETTIFICATION & 40-EVENT BLACK HOLE VISUAL DIRECTOR
@@ -281,17 +296,23 @@ export class SpaghettificationVisuals {
       }
     }
 
-    streamerGeo.setAttribute('position', new THREE.BufferAttribute(this.streamerPositions, 3));
+    const posAttr = new THREE.BufferAttribute(this.streamerPositions, 3);
+    posAttr.setUsage(THREE.DynamicDrawUsage);
+    streamerGeo.setAttribute('position', posAttr);
     streamerGeo.setAttribute('color', new THREE.BufferAttribute(this.streamerColors, 3));
     const streamerMat = new THREE.PointsMaterial({
-      size: 7.0,
+      size: 10.5,
+      map: proceduralPBR.getSoftGlowSprite(),
+      alphaTest: 0.005,
       vertexColors: true,
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      fog: false,
     });
     this.streamerParticles = new THREE.Points(streamerGeo, streamerMat);
+    this.streamerParticles.frustumCulled = false;
 
     // 4. Build Layered Gravitational Rings + Event 35 Warning Ring (Sagittarius A* Red & Yellow Palette)
     const ringGeoInner = new THREE.TorusGeometry(195, 4.5, 16, 96);
@@ -475,22 +496,28 @@ export class SpaghettificationVisuals {
    * 6. Dedicated Morphing Asteroid (Events 12, 13, 14, 15)
    */
   private buildMorphingAsteroid(): void {
+    const rockTex = proceduralPBR.getAsteroidRockTextures();
     const coreGeo = new THREE.DodecahedronGeometry(22, 1);
     const coreMat = new THREE.MeshStandardMaterial({
-      color: 0x475569,
-      roughness: 0.7,
+      color: 0x64748b,
+      map: rockTex.map,
+      normalMap: rockTex.normalMap,
+      normalScale: new THREE.Vector2(1.4, 1.4),
+      roughnessMap: rockTex.roughnessMap,
+      roughness: 0.78,
       metalness: 0.3,
     });
     this.morphingAsteroidCore = new THREE.Mesh(coreGeo, coreMat);
     this.morphingAsteroidCore.position.set(-360, 160, -1800);
 
-    const fissureGeo = new THREE.DodecahedronGeometry(22.2, 1);
+    const fissureGeo = new THREE.DodecahedronGeometry(22.3, 1);
     const fissureMat = new THREE.MeshBasicMaterial({
       color: 0xff6600,
       wireframe: true,
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
+      depthWrite: false,
     });
     this.morphingAsteroidFissures = new THREE.Mesh(fissureGeo, fissureMat);
     this.morphingAsteroidCore.add(this.morphingAsteroidFissures);
@@ -498,15 +525,22 @@ export class SpaghettificationVisuals {
     const tailCount = 180;
     const tailGeo = new THREE.BufferGeometry();
     this.morphingAsteroidTailPos = new Float32Array(tailCount * 3);
-    tailGeo.setAttribute('position', new THREE.BufferAttribute(this.morphingAsteroidTailPos, 3));
+    const tailAttr = new THREE.BufferAttribute(this.morphingAsteroidTailPos, 3);
+    tailAttr.setUsage(THREE.DynamicDrawUsage);
+    tailGeo.setAttribute('position', tailAttr);
     const tailMat = new THREE.PointsMaterial({
       color: 0xffaa00,
-      size: 5.5,
+      size: 9.0,
+      map: proceduralPBR.getSoftGlowSprite(),
+      alphaTest: 0.005,
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
     });
     this.morphingAsteroidTail = new THREE.Points(tailGeo, tailMat);
+    this.morphingAsteroidTail.frustumCulled = false;
 
     this.morphingAsteroidGroup.add(this.morphingAsteroidCore);
     this.morphingAsteroidGroup.add(this.morphingAsteroidTail);
@@ -516,13 +550,17 @@ export class SpaghettificationVisuals {
    * 7. Space Station Trusses (Events 17, 20, 29)
    */
   private buildSpaceStationTrusses(): void {
+    const hullTex = proceduralPBR.getHullArmorTextures(2, 2);
     const trussGeo = new THREE.CylinderGeometry(2.5, 2.5, 75, 8);
     const trussMat = new THREE.MeshStandardMaterial({
-      color: 0x94a3b8,
+      color: 0xb8c7da,
+      normalMap: hullTex.normalMap,
+      roughnessMap: hullTex.roughnessMap,
+      metalnessMap: hullTex.metalnessMap,
       emissive: 0x00f0ff,
       emissiveIntensity: 0.4,
-      metalness: 0.8,
-      roughness: 0.2,
+      metalness: 0.85,
+      roughness: 0.25,
     });
 
     const positions = [
@@ -551,13 +589,18 @@ export class SpaghettificationVisuals {
    * 8. Large Planetary Fragment System (Events 22, 23, 24)
    */
   private buildPlanetaryFragmentSystem(): void {
+    const { surface } = proceduralPBR.getPlanetTextures();
+    const rockTex = proceduralPBR.getAsteroidRockTextures();
     const coreGeo = new THREE.SphereGeometry(62, 32, 32).scale(0.75, 0.75, 2.4);
     const coreMat = new THREE.MeshStandardMaterial({
       color: 0xffedd5,
+      map: surface.map,
+      normalMap: surface.normalMap,
+      roughnessMap: surface.roughnessMap,
       emissive: 0xf97316,
-      emissiveIntensity: 0.6,
-      roughness: 0.3,
-      metalness: 0.5,
+      emissiveIntensity: 0.55,
+      roughness: 0.38,
+      metalness: 0.4,
     });
     this.planetaryCore = new THREE.Mesh(coreGeo, coreMat);
     this.planetaryCore.position.set(920, 410, -2500);
@@ -578,10 +621,13 @@ export class SpaghettificationVisuals {
     // Event 24 Fragmentation shards
     const shardGeo = new THREE.DodecahedronGeometry(18, 0);
     const shardMat = new THREE.MeshStandardMaterial({
-      color: 0xf97316,
+      color: 0xffb38a,
+      map: rockTex.map,
+      normalMap: rockTex.normalMap,
+      roughnessMap: rockTex.roughnessMap,
       emissive: 0xff3b30,
-      emissiveIntensity: 1.2,
-      roughness: 0.4,
+      emissiveIntensity: 0.95,
+      roughness: 0.5,
     });
     for (let s = 0; s < 6; s++) {
       const shard = new THREE.Mesh(shardGeo.clone(), shardMat.clone());
@@ -598,12 +644,16 @@ export class SpaghettificationVisuals {
    * 9. Massive Debris Collision (Event 30)
    */
   private buildDebrisCollision(): void {
+    const rockTex = proceduralPBR.getAsteroidRockTextures();
     const chunkGeo = new THREE.DodecahedronGeometry(28, 1);
     const chunkMat = new THREE.MeshStandardMaterial({
-      color: 0x64748b,
+      color: 0x94a3b8,
+      map: rockTex.map,
+      normalMap: rockTex.normalMap,
+      roughnessMap: rockTex.roughnessMap,
       emissive: 0xef4444,
-      emissiveIntensity: 0.5,
-      roughness: 0.6,
+      emissiveIntensity: 0.48,
+      roughness: 0.65,
     });
     this.collisionChunkA = new THREE.Mesh(chunkGeo, chunkMat);
     this.collisionChunkB = new THREE.Mesh(chunkGeo.clone(), chunkMat.clone());
@@ -614,6 +664,7 @@ export class SpaghettificationVisuals {
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
+      depthWrite: false,
     });
     this.collisionFlash = new THREE.Mesh(flashGeo, flashMat);
 
@@ -624,6 +675,7 @@ export class SpaghettificationVisuals {
       opacity: 0,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
+      depthWrite: false,
     });
     this.collisionShockwave = new THREE.Mesh(shockGeo, shockMat);
     this.collisionShockwave.rotation.x = Math.PI / 2;
@@ -640,13 +692,17 @@ export class SpaghettificationVisuals {
    * 10. Stretched Debris Instances (Events 07, 08, 18, 28)
    */
   private buildStretchedDebris(): void {
+    const hullTex = proceduralPBR.getHullArmorTextures(2, 2);
     const shardGeo = new THREE.BoxGeometry(6, 4, 40);
     const shardMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
+      color: 0x475569,
+      normalMap: hullTex.normalMap,
+      roughnessMap: hullTex.roughnessMap,
+      metalnessMap: hullTex.metalnessMap,
       emissive: 0x0284c7,
-      emissiveIntensity: 0.6,
-      roughness: 0.3,
-      metalness: 0.8,
+      emissiveIntensity: 0.5,
+      roughness: 0.35,
+      metalness: 0.85,
     });
 
     for (let i = 0; i < 32; i++) {
@@ -886,20 +942,20 @@ export class SpaghettificationVisuals {
   }
 
   /**
-   * Updates the 54 striated filaments (Image 2)
+   * Updates the 54 striated filaments (Image 2) — zero per-frame allocations
    */
-  private updateFilaments(dt: number): void {
+  private updateFilaments(_dt: number): void {
     const apexPos = this.tidalApexGroup.position;
     const bhPos = this.blackHoleCenter;
-    const toBh = new THREE.Vector3().subVectors(bhPos, apexPos);
-    const totalDist = toBh.length();
-    const dir = toBh.clone().normalize();
+    _spToBh.subVectors(bhPos, apexPos);
+    const totalDist = _spToBh.length();
+    _spDir.copy(_spToBh).normalize();
 
-    const up = new THREE.Vector3(0, 1, 0);
-    const right = new THREE.Vector3().crossVectors(dir, up).normalize();
-    const orthoUp = new THREE.Vector3().crossVectors(right, dir).normalize();
+    _spRight.crossVectors(_spDir, _spUp).normalize();
+    _spOrthoUp.crossVectors(_spRight, _spDir).normalize();
 
-    this.filamentMeshes.forEach(item => {
+    for (let idx = 0; idx < this.filamentMeshes.length; idx++) {
+      const item = this.filamentMeshes[idx];
       const line = item.mesh;
       const mat = line.material as THREE.LineBasicMaterial;
 
@@ -911,7 +967,7 @@ export class SpaghettificationVisuals {
       mat.opacity = targetOpacity;
       if (targetOpacity <= 0.01) {
         line.visible = false;
-        return;
+        continue;
       }
       line.visible = true;
 
@@ -922,26 +978,28 @@ export class SpaghettificationVisuals {
       for (let s = 0; s < segments; s++) {
         const u = s / (segments - 1);
         const currentDist = u * totalDist;
-        const centerLine = apexPos.clone().addScaledVector(dir, currentDist);
+        _spCenterLine.copy(apexPos).addScaledVector(_spDir, currentDist);
 
         const wave1 = Math.sin(u * waveFreq * Math.PI + wavePhase) * (15 + u * 50);
         const wave2 = Math.cos(u * (waveFreq * 1.3) * Math.PI + wavePhase * 0.8) * (11 + u * 38);
 
         const spreadFactor = Math.sin(u * Math.PI) * item.curvatureFactor;
-        const offset = right.clone().multiplyScalar(item.baseOffset.x * spreadFactor + wave1)
-          .add(orthoUp.clone().multiplyScalar(item.baseOffset.y * spreadFactor + wave2));
+        _spOffset
+          .copy(_spRight)
+          .multiplyScalar(item.baseOffset.x * spreadFactor + wave1)
+          .addScaledVector(_spOrthoUp, item.baseOffset.y * spreadFactor + wave2);
 
-        const pt = centerLine.add(offset);
-        item.positions[s * 3] = pt.x;
-        item.positions[s * 3 + 1] = pt.y;
-        item.positions[s * 3 + 2] = pt.z;
+        _spPt.copy(_spCenterLine).add(_spOffset);
+        item.positions[s * 3] = _spPt.x;
+        item.positions[s * 3 + 1] = _spPt.y;
+        item.positions[s * 3 + 2] = _spPt.z;
       }
       item.geometry.attributes.position.needsUpdate = true;
-    });
+    }
   }
 
   /**
-   * Updates streamer particles (Events 04, 09, 16, 25, 32, 38)
+   * Updates streamer particles (Events 04, 09, 16, 25, 32, 38) — zero per-frame allocations
    */
   private updateStreamerParticles(dt: number): void {
     const mat = this.streamerParticles.material as THREE.PointsMaterial;
@@ -958,13 +1016,14 @@ export class SpaghettificationVisuals {
 
     for (let i = 0; i < this.streamerCount; i++) {
       this.streamerAges[i] += dt;
-      const x = this.streamerPositions[i * 3];
-      const y = this.streamerPositions[i * 3 + 1];
-      const z = this.streamerPositions[i * 3 + 2];
+      _spCurrent.set(
+        this.streamerPositions[i * 3],
+        this.streamerPositions[i * 3 + 1],
+        this.streamerPositions[i * 3 + 2]
+      );
 
-      const current = new THREE.Vector3(x, y, z);
-      const toCenter = bhPos.clone().sub(current);
-      const dist = toCenter.length();
+      _spToCenter.subVectors(bhPos, _spCurrent);
+      const dist = _spToCenter.length();
 
       if (dist < 80 || this.streamerAges[i] > 4.5) {
         this.streamerPositions[i * 3] = apexPos.x + (Math.random() - 0.5) * 85;
@@ -972,13 +1031,13 @@ export class SpaghettificationVisuals {
         this.streamerPositions[i * 3 + 2] = apexPos.z + (Math.random() - 0.5) * 65;
         this.streamerAges[i] = 0;
       } else {
-        const pull = toCenter.normalize().multiplyScalar(speedBase);
-        const swirl = new THREE.Vector3(-pull.z, pull.y * 0.2, pull.x).multiplyScalar(0.28);
-        current.add(pull).add(swirl);
+        _spPull.copy(_spToCenter).normalize().multiplyScalar(speedBase);
+        _spSwirl.set(-_spPull.z, _spPull.y * 0.2, _spPull.x).multiplyScalar(0.28);
+        _spCurrent.add(_spPull).add(_spSwirl);
 
-        this.streamerPositions[i * 3] = current.x;
-        this.streamerPositions[i * 3 + 1] = current.y;
-        this.streamerPositions[i * 3 + 2] = current.z;
+        this.streamerPositions[i * 3] = _spCurrent.x;
+        this.streamerPositions[i * 3 + 1] = _spCurrent.y;
+        this.streamerPositions[i * 3 + 2] = _spCurrent.z;
       }
     }
     this.streamerParticles.geometry.attributes.position.needsUpdate = true;
@@ -1048,36 +1107,31 @@ export class SpaghettificationVisuals {
     }
     this.morphingAsteroidGroup.visible = true;
 
-    // 12: Unstable orbit -> 13: Stretch -> 14: Cracks -> 15: Stream
     const t = this.elapsedSeconds;
     this.morphingAsteroidCore.rotation.x += dt * 0.4;
     this.morphingAsteroidCore.rotation.y += dt * 0.7;
 
-    // Pull toward black hole
-    const toCenter = this.blackHoleCenter.clone().sub(this.morphingAsteroidCore.position).normalize();
-    this.morphingAsteroidCore.position.addScaledVector(toCenter, dt * (30 + (ev - 12) * 25));
+    _spToCenter.subVectors(this.blackHoleCenter, this.morphingAsteroidCore.position).normalize();
+    this.morphingAsteroidCore.position.addScaledVector(_spToCenter, dt * (30 + (ev - 12) * 25));
 
     if (ev >= 13) {
-      // 13: Visible stretch
       const stretch = 1.0 + (ev - 12) * 1.2;
       const squeeze = 1.0 / Math.sqrt(stretch);
       this.morphingAsteroidCore.scale.set(squeeze, squeeze, stretch);
     }
     if (ev >= 14) {
-      // 14: Fissures ignite
       (this.morphingAsteroidFissures.material as THREE.MeshBasicMaterial).opacity = 0.85;
     }
     if (ev >= 15) {
-      // 15: Debris stream tail
       const tailMat = this.morphingAsteroidTail.material as THREE.PointsMaterial;
       tailMat.opacity = 0.9;
       const corePos = this.morphingAsteroidCore.position;
       const count = this.morphingAsteroidTailPos.length / 3;
       for (let p = 0; p < count; p++) {
         const u = p / count;
-        this.morphingAsteroidTailPos[p * 3] = corePos.x + Math.sin(t * 4 + p) * 12 + toCenter.x * u * 240;
-        this.morphingAsteroidTailPos[p * 3 + 1] = corePos.y + Math.cos(t * 4 + p) * 12 + toCenter.y * u * 240;
-        this.morphingAsteroidTailPos[p * 3 + 2] = corePos.z + toCenter.z * u * 240;
+        this.morphingAsteroidTailPos[p * 3] = corePos.x + Math.sin(t * 4 + p) * 12 + _spToCenter.x * u * 240;
+        this.morphingAsteroidTailPos[p * 3 + 1] = corePos.y + Math.cos(t * 4 + p) * 12 + _spToCenter.y * u * 240;
+        this.morphingAsteroidTailPos[p * 3 + 2] = corePos.z + _spToCenter.z * u * 240;
       }
       this.morphingAsteroidTail.geometry.attributes.position.needsUpdate = true;
     }
@@ -1094,21 +1148,20 @@ export class SpaghettificationVisuals {
     }
     this.stationTrussGroup.visible = true;
 
-    this.stationModules.forEach((mod, i) => {
-      // 17: Stretch towards singularity
-      const toCenter = this.blackHoleCenter.clone().sub(mod.mesh.position).normalize();
+    for (let i = 0; i < this.stationModules.length; i++) {
+      const mod = this.stationModules[i];
+      _spToCenter.subVectors(this.blackHoleCenter, mod.mesh.position).normalize();
       if (ev >= 17) {
         const stretch = 1.0 + (ev - 16) * 0.4;
         mod.mesh.scale.set(1.0, 1.0, stretch);
       }
-      // 20 & 29: Tear apart & tumble
       if (ev >= 20) {
-        mod.offset.addScaledVector(toCenter, dt * (40 + i * 20));
+        mod.offset.addScaledVector(_spToCenter, dt * (40 + i * 20));
         mod.mesh.position.copy(mod.basePosition).add(mod.offset);
         mod.mesh.rotation.x += dt * mod.rotSpeed.x * 3.0;
         mod.mesh.rotation.y += dt * mod.rotSpeed.y * 3.0;
       }
-    });
+    }
   }
 
   /**
@@ -1204,7 +1257,8 @@ export class SpaghettificationVisuals {
     }
     this.stretchedDebrisGroup.visible = true;
 
-    this.stretchedDebrisMeshes.forEach(item => {
+    for (let i = 0; i < this.stretchedDebrisMeshes.length; i++) {
+      const item = this.stretchedDebrisMeshes[i];
       if (!item.active && Math.random() < 0.06 * this.intensity) {
         item.active = true;
         item.mesh.visible = true;
@@ -1212,21 +1266,21 @@ export class SpaghettificationVisuals {
         item.stretchFactor = 1.0;
       }
       if (item.active) {
-        const toCenter = this.blackHoleCenter.clone().sub(item.mesh.position).normalize();
-        item.fallVelocity.addScaledVector(toCenter, dt * 145 * this.intensity);
+        _spToCenter.subVectors(this.blackHoleCenter, item.mesh.position).normalize();
+        item.fallVelocity.addScaledVector(_spToCenter, dt * 145 * this.intensity);
         item.mesh.position.addScaledVector(item.fallVelocity, dt);
 
         item.stretchFactor = Math.min(18.0, item.stretchFactor + dt * 4.8 * this.intensity);
         const squeeze = Math.max(0.12, 1.0 / Math.sqrt(item.stretchFactor));
         item.mesh.scale.set(squeeze, squeeze, item.stretchFactor);
-        item.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), toCenter);
+        item.mesh.quaternion.setFromUnitVectors(_spUnitZ, _spToCenter);
 
         if (item.mesh.position.distanceTo(this.blackHoleCenter) < 140) {
           item.active = false;
           item.mesh.visible = false;
         }
       }
-    });
+    }
   }
 
   /**

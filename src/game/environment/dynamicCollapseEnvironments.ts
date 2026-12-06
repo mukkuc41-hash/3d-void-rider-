@@ -19,8 +19,12 @@ import { CosmicPlanetarySystem } from '../finalCollapse/cosmicPlanetarySystem';
 import { NeutronStarSystem } from '../finalCollapse/neutronStarSystem';
 import { DynamicRouteGraphSystem } from '../finalCollapse/dynamicRouteGraphSystem';
 import { FinalCollapsePhysicalMegaCities } from '../finalCollapse/finalCollapsePhysicalMegaCities';
+import { proceduralPBR } from '../rendering/ProceduralPBRTextures';
 
 export type { CosmicPairLiveTelemetry, SpaghettificationTelemetry };
+
+const _astDummy = new THREE.Object3D();
+const _astRelPos = new THREE.Vector3();
 
 /**
  * Visual Scale Tiers:
@@ -297,7 +301,7 @@ export class DynamicCollapseEnvironmentsManager {
     }
     geo.computeVertexNormals();
 
-    // Shader material: dark craggy basalt rock with glowing orange magma fissures
+    // Shader material: dark craggy basalt rock with glowing orange magma fissures (instancing-aware!)
     const asteroidMat = new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },
@@ -307,8 +311,14 @@ export class DynamicCollapseEnvironmentsManager {
         varying vec3 vNormal;
         varying vec3 vWorldPosition;
         void main() {
-          vNormal = normalize(normalMatrix * normal);
-          vec4 worldPos = modelMatrix * vec4(position, 1.0);
+          vec4 localPos = vec4(position, 1.0);
+          vec3 localNormal = normal;
+          #ifdef USE_INSTANCING
+            localPos = instanceMatrix * localPos;
+            localNormal = mat3(instanceMatrix) * localNormal;
+          #endif
+          vNormal = normalize(normalMatrix * localNormal);
+          vec4 worldPos = modelMatrix * localPos;
           vWorldPosition = worldPos.xyz;
           gl_Position = projectionMatrix * viewMatrix * worldPos;
         }
@@ -320,35 +330,33 @@ export class DynamicCollapseEnvironmentsManager {
         varying vec3 vWorldPosition;
 
         void main() {
-          vec3 rockColor = vec3(0.08, 0.09, 0.12);
-          vec3 magmaCore = vec3(1.0, 0.72, 0.18);
-          vec3 magmaOrange = vec3(1.0, 0.28, 0.0);
-          vec3 magmaCrimson = vec3(0.55, 0.05, 0.0);
+          vec3 rockColor = vec3(0.11, 0.12, 0.16);
+          vec3 magmaCore = vec3(1.0, 0.78, 0.22);
+          vec3 magmaOrange = vec3(1.0, 0.30, 0.02);
 
-          // Procedural magma fissures
-          float crackNoise = sin(vWorldPosition.x * 0.08 + sin(vWorldPosition.y * 0.06)) *
-                             cos(vWorldPosition.z * 0.08 + cos(vWorldPosition.x * 0.05));
-          float crackMask = smoothstep(0.68, 0.94, abs(crackNoise));
+          float crackNoise = sin(vWorldPosition.x * 0.085 + sin(vWorldPosition.y * 0.065)) *
+                             cos(vWorldPosition.z * 0.085 + cos(vWorldPosition.x * 0.055));
+          float crackMask = smoothstep(0.66, 0.94, abs(crackNoise));
 
-          // Directional light from black hole accretion glow
           vec3 lightDir = normalize(vec3(0.0, 180.0, -3500.0) - vWorldPosition);
-          float diff = max(0.12, dot(vNormal, lightDir));
+          float diff = max(0.15, dot(normalize(vNormal), lightDir));
 
-          vec3 finalColor = rockColor * (0.35 + diff * 0.75);
+          vec3 finalColor = rockColor * (0.4 + diff * 0.85);
           if (crackMask > 0.01) {
-            float pulse = 0.8 + 0.2 * sin(uTime * 3.0 + vWorldPosition.y * 0.1);
-            vec3 glow = mix(magmaOrange, magmaCore, crackMask) * crackMask * 2.8 * pulse * uMagmaGlow;
+            float pulse = 0.82 + 0.18 * sin(uTime * 3.0 + vWorldPosition.y * 0.1);
+            vec3 glow = mix(magmaOrange, magmaCore, crackMask) * crackMask * 2.1 * pulse * uMagmaGlow;
             finalColor += glow;
           }
 
-          gl_FragColor = vec4(finalColor, 1.0);
+          gl_FragColor = vec4(clamp(finalColor, 0.0, 2.2), 1.0);
         }
       `,
-      roughness: 0.85,
-    } as any);
+      fog: false,
+    });
 
     this.asteroidInstancedMesh = new THREE.InstancedMesh(geo, asteroidMat, this.maxAsteroids);
     this.asteroidInstancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.asteroidInstancedMesh.frustumCulled = false;
 
     const dummy = new THREE.Object3D();
     for (let i = 0; i < this.maxAsteroids; i++) {
@@ -411,8 +419,12 @@ export class DynamicCollapseEnvironmentsManager {
     this.spaceStationGroup.name = 'Orbital_Space_Station';
     this.spaceStationGroup.position.set(-850, 420, -1900);
 
+    const hullTex = proceduralPBR.getHullArmorTextures(3, 3);
     const stationMat = new THREE.MeshStandardMaterial({
-      color: 0x222e42,
+      color: 0x3b4d6b,
+      normalMap: hullTex.normalMap,
+      roughnessMap: hullTex.roughnessMap,
+      metalnessMap: hullTex.metalnessMap,
       metalness: 0.88,
       roughness: 0.28,
       emissive: 0x075985,
@@ -464,9 +476,12 @@ export class DynamicCollapseEnvironmentsManager {
 
     // B. Colossal Megastructure Arch (Spans across the upper sky at y=280, z=-2400)
     const archMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
+      color: 0x2b3a52,
+      normalMap: hullTex.normalMap,
+      roughnessMap: hullTex.roughnessMap,
+      metalnessMap: hullTex.metalnessMap,
       metalness: 0.9,
-      roughness: 0.22,
+      roughness: 0.24,
       emissive: 0x0284c7,
       emissiveIntensity: 0.4,
     });
@@ -499,33 +514,47 @@ export class DynamicCollapseEnvironmentsManager {
     group.name = 'Env_Distant_Planet_Moon';
     group.position.set(-1800, 680, -3200);
 
-    // Sapphire Terrestrial Giant (radius 360m)
-    const planetGeo = new THREE.SphereGeometry(360, 36, 28);
+    const { surface } = proceduralPBR.getPlanetTextures();
+    const rockTex = proceduralPBR.getAsteroidRockTextures();
+
+    // Sapphire Terrestrial Giant (radius 360m) with PBR surface + night lights
+    const planetGeo = new THREE.SphereGeometry(360, 48, 36);
     const planetMat = new THREE.MeshStandardMaterial({
-      color: 0x1e40af,
-      roughness: 0.55,
-      metalness: 0.15,
-      emissive: 0x0c2563,
-      emissiveIntensity: 0.25,
+      color: 0x60a5fa,
+      map: surface.map,
+      normalMap: surface.normalMap,
+      normalScale: new THREE.Vector2(1.3, 1.3),
+      roughnessMap: surface.roughnessMap,
+      roughness: 0.68,
+      metalness: 0.12,
+      emissive: 0x0ea5e9,
+      emissiveMap: surface.emissiveMap,
+      emissiveIntensity: 0.45,
     });
     this.planetCoreMesh = new THREE.Mesh(planetGeo, planetMat);
     group.add(this.planetCoreMesh);
 
     // Soft Atmospheric Rim Glow
-    const atmoGeo = new THREE.SphereGeometry(385, 32, 24);
+    const atmoGeo = new THREE.SphereGeometry(385, 36, 28);
     const atmoMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
-      opacity: 0.18,
+      opacity: 0.22,
       side: THREE.BackSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
     });
     this.planetAtmosphereMesh = new THREE.Mesh(atmoGeo, atmoMat);
     group.add(this.planetAtmosphereMesh);
 
-    // Moon (radius 85m, orbiting at offset)
-    const moonGeo = new THREE.SphereGeometry(85, 24, 18);
+    // Moon (radius 85m, orbiting at offset) with cratered basalt PBR
+    const moonGeo = new THREE.SphereGeometry(85, 32, 24);
     const moonMat = new THREE.MeshStandardMaterial({
-      color: 0x94a3b8,
+      color: 0xcbd5e1,
+      map: rockTex.map,
+      normalMap: rockTex.normalMap,
+      normalScale: new THREE.Vector2(1.4, 1.4),
+      roughnessMap: rockTex.roughnessMap,
       roughness: 0.88,
       metalness: 0.08,
       emissive: 0x1e293b,
@@ -547,13 +576,18 @@ export class DynamicCollapseEnvironmentsManager {
     magmaGeo.setAttribute('position', new THREE.BufferAttribute(magmaPos, 3));
     const magmaMat = new THREE.PointsMaterial({
       color: 0xff6600,
-      size: 14,
+      size: 20,
+      map: proceduralPBR.getSoftGlowSprite(),
+      alphaTest: 0.005,
       transparent: true,
       opacity: 0.0,
       blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
     });
     this.magmaStreamsPoints = new THREE.Points(magmaGeo, magmaMat);
     this.magmaStreamsPoints.position.set(0, 0, 0);
+    this.magmaStreamsPoints.frustumCulled = false;
     group.add(this.magmaStreamsPoints);
 
     this.distantPlanetGroup = group;
@@ -567,6 +601,7 @@ export class DynamicCollapseEnvironmentsManager {
   private buildPlanetaryCollectionSystem(): void {
     const group = new THREE.Group();
     group.name = 'Submode10_PlanetaryCollection';
+    const { surface } = proceduralPBR.getPlanetTextures();
 
     const planetSpecs = [
       { radius: 180, distance: 2100, angle: 0.35, color: 0x2dd4bf, seed: 0.7 },
@@ -580,23 +615,28 @@ export class DynamicCollapseEnvironmentsManager {
       planetGroup.name = 'CollectedPlanet';
 
       const core = new THREE.Mesh(
-        new THREE.SphereGeometry(spec.radius, 24, 18),
+        new THREE.SphereGeometry(spec.radius, 32, 24),
         new THREE.MeshStandardMaterial({
           color: spec.color,
+          map: surface.map,
+          normalMap: surface.normalMap,
+          roughnessMap: surface.roughnessMap,
           roughness: 0.72,
           metalness: 0.08,
           emissive: spec.color,
-          emissiveIntensity: 0.08,
+          emissiveIntensity: 0.12,
         })
       );
 
       const atmosphere = new THREE.Mesh(
-        new THREE.SphereGeometry(spec.radius * 1.08, 20, 16),
+        new THREE.SphereGeometry(spec.radius * 1.08, 24, 18),
         new THREE.MeshBasicMaterial({
           color: spec.color,
           transparent: true,
-          opacity: 0.10,
+          opacity: 0.14,
           side: THREE.BackSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
         })
       );
 
@@ -728,18 +768,21 @@ export class DynamicCollapseEnvironmentsManager {
     this.cosmicNebulaGroup = new THREE.Group();
     this.cosmicNebulaGroup.name = 'Env_CosmicNebula_Stars';
 
-    // A. Dual-Palette Nebula Gas Billows (Rich Indigo/Violet right & Molten Orange left)
+    // A. Dual-Palette Nebula Gas Billows (soft feathered corona texture, zero hard rectangle edges)
     const nebulaCount = 18;
+    const nebulaTex = proceduralPBR.getVolumetricCoronaTexture();
     for (let i = 0; i < nebulaCount; i++) {
       const isViolet = i % 2 === 0;
       const geo = new THREE.PlaneGeometry(1600 + Math.random() * 800, 1400 + Math.random() * 600);
       const mat = new THREE.MeshBasicMaterial({
-        color: isViolet ? 0x4f46e5 : 0xea580c,
+        map: nebulaTex,
+        color: isViolet ? 0x6366f1 : 0xf97316,
         transparent: true,
-        opacity: 0.05 + Math.random() * 0.04,
+        opacity: 0.08 + Math.random() * 0.05,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.DoubleSide,
+        fog: false,
       });
       const cloud = new THREE.Mesh(geo, mat);
       const sideSign = isViolet ? 1 : -1;
@@ -752,7 +795,7 @@ export class DynamicCollapseEnvironmentsManager {
       this.cosmicNebulaGroup.add(cloud);
     }
 
-    // B. Warped Gravitational Starfield (800 particles with relativistic deflection)
+    // B. Warped Gravitational Starfield (800 particles with optical glow sprite)
     const starCount = 800;
     const starGeo = new THREE.BufferGeometry();
     const starPositions = new Float32Array(starCount * 3);
@@ -771,7 +814,6 @@ export class DynamicCollapseEnvironmentsManager {
       starPositions[i * 3 + 1] = y;
       starPositions[i * 3 + 2] = z;
 
-      // Color variation: blue-white, golden, deep indigo
       const rand = Math.random();
       if (rand < 0.5) {
         starColors[i * 3] = 0.85;
@@ -792,14 +834,18 @@ export class DynamicCollapseEnvironmentsManager {
     starGeo.setAttribute('color', new THREE.BufferAttribute(starColors, 3));
 
     const starMat = new THREE.PointsMaterial({
-      size: 12,
+      size: 16,
+      map: proceduralPBR.getSoftGlowSprite(),
+      alphaTest: 0.005,
       vertexColors: true,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.88,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      fog: false,
     });
     this.warpedStarfieldPoints = new THREE.Points(starGeo, starMat);
+    this.warpedStarfieldPoints.frustumCulled = false;
     this.cosmicNebulaGroup.add(this.warpedStarfieldPoints);
 
     this.root.add(this.cosmicNebulaGroup);
@@ -827,16 +873,22 @@ export class DynamicCollapseEnvironmentsManager {
       this.debrisStreamPositions[i * 3 + 2] = this.blackHoleCenter.z + Math.sin(angle) * r;
     }
 
-    geo.setAttribute('position', new THREE.BufferAttribute(this.debrisStreamPositions, 3));
+    const posAttr = new THREE.BufferAttribute(this.debrisStreamPositions, 3);
+    posAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('position', posAttr);
     const mat = new THREE.PointsMaterial({
       color: 0xffaa00,
-      size: 9,
+      size: 14,
+      map: proceduralPBR.getSoftGlowSprite(),
+      alphaTest: 0.005,
       transparent: true,
-      opacity: 0.75,
+      opacity: 0.8,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      fog: false,
     });
     this.debrisStreamPoints = new THREE.Points(geo, mat);
+    this.debrisStreamPoints.frustumCulled = false;
     this.root.add(this.debrisStreamPoints);
   }
 
@@ -927,11 +979,11 @@ export class DynamicCollapseEnvironmentsManager {
 
     const waveGeo = new THREE.SphereGeometry(160, 32, 24);
     const waveMat = new THREE.MeshBasicMaterial({
-      color: 0x020617,
-      wireframe: true,
+      color: 0x0f172a,
       transparent: true,
       opacity: 0.0,
-      side: THREE.DoubleSide,
+      side: THREE.BackSide,
+      depthWrite: false,
     });
     this.darkWaveMesh = new THREE.Mesh(waveGeo, waveMat);
     this.darkWaveMesh.position.copy(this.blackHoleCenter);
@@ -1008,13 +1060,18 @@ export class DynamicCollapseEnvironmentsManager {
       debrisGeo,
       new THREE.PointsMaterial({
         color: 0x38bdf8,
-        size: 7,
+        size: 11,
+        map: proceduralPBR.getSoftGlowSprite(),
+        alphaTest: 0.005,
         transparent: true,
         opacity: 0,
         blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
       })
     );
     this.singularityDebris.position.copy(this.blackHoleCenter);
+    this.singularityDebris.frustumCulled = false;
     group.add(this.singularityDebris);
 
     // 9-Step World Reconstruction Hologram Group
@@ -1151,26 +1208,26 @@ export class DynamicCollapseEnvironmentsManager {
      ========================================================================= */
   private updateAsteroidField(dt: number, activeEvent: number): void {
     if (!this.asteroidInstancedMesh) return;
-    const dummy = new THREE.Object3D();
+    const mat = this.asteroidInstancedMesh.material;
+    if (mat instanceof THREE.ShaderMaterial && mat.uniforms.uTime) {
+      mat.uniforms.uTime.value = this.elapsedSeconds;
+    }
     const speedMult = 1.0 + Math.max(0, activeEvent - 1) * 0.05;
     const eventInfallFactor = 1.0 + Math.pow(Math.min(100, activeEvent) / 100, 1.3) * 3.5;
 
     for (let i = 0; i < this.asteroidData.length; i++) {
       const d = this.asteroidData[i];
-      const relPos = new THREE.Vector3().subVectors(d.position, this.blackHoleCenter);
-      const horizontalDist = Math.sqrt(relPos.x * relPos.x + relPos.z * relPos.z);
-      const totalDist = relPos.length();
+      _astRelPos.subVectors(d.position, this.blackHoleCenter);
+      const horizontalDist = Math.sqrt(_astRelPos.x * _astRelPos.x + _astRelPos.z * _astRelPos.z);
+      const totalDist = _astRelPos.length();
 
-      // Tangential Keplerian orbital velocity around black hole center Y-axis
-      const currentAngle = Math.atan2(relPos.z, relPos.x);
+      const currentAngle = Math.atan2(_astRelPos.z, _astRelPos.x);
       const orbitalSpeed = Math.min(240, (1400 / Math.max(450, horizontalDist)) * 45 * speedMult);
       const newAngle = currentAngle + (orbitalSpeed / Math.max(300, horizontalDist)) * dt;
 
-      // Radial orbital decay: losing altitude and spiraling into accretion disk
       const decaySpeed = (35 + (2200 / Math.max(350, horizontalDist)) * 28) * eventInfallFactor;
       const newHorizontalDist = Math.max(180, horizontalDist - decaySpeed * dt);
 
-      // Gas drag in accretion disk dampens vertical oscillation toward accretion plane
       const targetY = THREE.MathUtils.lerp(d.position.y, this.blackHoleCenter.y, dt * (horizontalDist < 1200 ? 1.4 : 0.25));
 
       d.position.set(
@@ -1183,7 +1240,6 @@ export class DynamicCollapseEnvironmentsManager {
       d.rotation.y += d.rotSpeed.y * dt * speedMult;
       d.rotation.z += d.rotSpeed.z * dt * speedMult;
 
-      // Extreme tidal elongation inside accretion disk boundary (r < 1100)
       if (horizontalDist < 1100) {
         const tidalRatio = (1100 - horizontalDist) / 800;
         d.filamentStretch = Math.min(5.2, 1.0 + tidalRatio * 3.8 * (activeEvent >= 15 ? 1.5 : 1.0));
@@ -1191,7 +1247,6 @@ export class DynamicCollapseEnvironmentsManager {
         d.filamentStretch = 1.0;
       }
 
-      // Terminal ISCO disruption: plunge into event horizon & respawn at outer orbit
       if (totalDist < 340) {
         const spawnAngle = Math.random() * Math.PI * 2;
         const spawnRadius = 2400 + Math.random() * 1200;
@@ -1204,15 +1259,15 @@ export class DynamicCollapseEnvironmentsManager {
         d.filamentStretch = 1.0;
       }
 
-      dummy.position.copy(d.position);
-      dummy.rotation.copy(d.rotation);
-      dummy.scale.set(
+      _astDummy.position.copy(d.position);
+      _astDummy.rotation.copy(d.rotation);
+      _astDummy.scale.set(
         d.scale / Math.sqrt(d.filamentStretch),
         d.scale / Math.sqrt(d.filamentStretch),
         d.scale * d.filamentStretch
       );
-      dummy.updateMatrix();
-      this.asteroidInstancedMesh.setMatrixAt(i, dummy.matrix);
+      _astDummy.updateMatrix();
+      this.asteroidInstancedMesh.setMatrixAt(i, _astDummy.matrix);
     }
 
     this.asteroidInstancedMesh.instanceMatrix.needsUpdate = true;

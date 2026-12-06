@@ -1,4 +1,12 @@
 import * as THREE from 'three';
+import { proceduralPBR } from '../rendering/ProceduralPBRTextures';
+
+const _debrisDummy = new THREE.Object3D();
+const _flarePos = new THREE.Vector3();
+const _tempColor = new THREE.Color();
+const _coldRockColor = new THREE.Color(0x64748b);
+const _emberColor = new THREE.Color(0xff5a1f);
+const _incandescentColor = new THREE.Color(0xfff0aa);
 
 /**
  * Orbital Decaying Debris & Meteoroid Physics Definition
@@ -57,6 +65,7 @@ export class OrbitalDecayDebrisSystem {
 
   // Flash flare meshes for ISCO vaporization
   private impactFlaresGroup!: THREE.Group;
+  private sharedFlareGeo!: THREE.SphereGeometry;
   private activeFlares: {
     mesh: THREE.Mesh;
     mat: THREE.MeshBasicMaterial;
@@ -90,6 +99,7 @@ export class OrbitalDecayDebrisSystem {
     this.impactFlaresGroup = new THREE.Group();
     this.impactFlaresGroup.name = 'DebrisImpactFlares';
     this.root.add(this.impactFlaresGroup);
+    this.sharedFlareGeo = new THREE.SphereGeometry(18, 12, 12);
 
     this.initGeometriesAndMaterials();
     this.initEntities();
@@ -102,7 +112,10 @@ export class OrbitalDecayDebrisSystem {
    * Initializes high-fidelity craggy meteoroid, metallic truss, and shard geometries
    */
   private initGeometriesAndMaterials(): void {
-    // 1. Craggy Basalt Meteoroids with fiery thermal vertex glow
+    const rockTex = proceduralPBR.getAsteroidRockTextures();
+    const hullTex = proceduralPBR.getHullArmorTextures(2, 2);
+
+    // 1. Craggy Basalt Meteoroids with PBR cratered normal/roughness & thermal tint
     const rockGeo = new THREE.DodecahedronGeometry(6.0, 1);
     const rockPosAttr = rockGeo.attributes.position as THREE.BufferAttribute;
     const vertex = new THREE.Vector3();
@@ -115,14 +128,19 @@ export class OrbitalDecayDebrisSystem {
     rockGeo.computeVertexNormals();
 
     const rockMat = new THREE.MeshStandardMaterial({
-      color: 0x475569,
+      color: 0xffffff,
+      map: rockTex.map,
+      normalMap: rockTex.normalMap,
+      normalScale: new THREE.Vector2(1.4, 1.4),
+      roughnessMap: rockTex.roughnessMap,
       roughness: 0.85,
-      metalness: 0.2,
+      metalness: 0.25,
       emissive: 0xff3b00,
-      emissiveIntensity: 0.6,
+      emissiveIntensity: 0.38,
     });
     this.meteoroidInstancedMesh = new THREE.InstancedMesh(rockGeo, rockMat, this.meteoroidCount);
     this.meteoroidInstancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.meteoroidInstancedMesh.frustumCulled = false;
     this.meteoroidInstancedMesh.castShadow = false;
     this.meteoroidInstancedMesh.receiveShadow = false;
     this.root.add(this.meteoroidInstancedMesh);
@@ -130,28 +148,36 @@ export class OrbitalDecayDebrisSystem {
     // 2. Space Debris (Shattered satellite wings & structural station box frames)
     const trussGeo = new THREE.BoxGeometry(4.5, 2.2, 12.0);
     const trussMat = new THREE.MeshStandardMaterial({
-      color: 0x94a3b8,
+      color: 0xffffff,
+      normalMap: hullTex.normalMap,
+      roughnessMap: hullTex.roughnessMap,
+      metalnessMap: hullTex.metalnessMap,
       roughness: 0.35,
       metalness: 0.9,
-      emissive: 0xffaa00,
-      emissiveIntensity: 0.45,
+      emissive: 0xff9a00,
+      emissiveIntensity: 0.32,
     });
     this.spaceDebrisInstancedMesh = new THREE.InstancedMesh(trussGeo, trussMat, this.spaceDebrisCount);
     this.spaceDebrisInstancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.spaceDebrisInstancedMesh.frustumCulled = false;
     this.root.add(this.spaceDebrisInstancedMesh);
 
     // 3. Planetary Crust & Mantle Shards (Jagged flat plates with glowing magma veins)
     const shardGeo = new THREE.ConeGeometry(7.0, 16.0, 5);
     shardGeo.rotateX(Math.PI / 2);
     const shardMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      roughness: 0.75,
-      metalness: 0.4,
+      color: 0xffffff,
+      map: rockTex.map,
+      normalMap: rockTex.normalMap,
+      roughnessMap: rockTex.roughnessMap,
+      roughness: 0.72,
+      metalness: 0.42,
       emissive: 0xff4500,
-      emissiveIntensity: 0.8,
+      emissiveIntensity: 0.55,
     });
     this.planetaryShardInstancedMesh = new THREE.InstancedMesh(shardGeo, shardMat, this.planetaryShardCount);
     this.planetaryShardInstancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.planetaryShardInstancedMesh.frustumCulled = false;
     this.root.add(this.planetaryShardInstancedMesh);
   }
 
@@ -178,34 +204,24 @@ export class OrbitalDecayDebrisSystem {
       this.ablationSizes[i] = 10.0 + Math.random() * 25.0;
     }
 
-    geo.setAttribute('position', new THREE.BufferAttribute(this.ablationPositions, 3));
+    const posAttr = new THREE.BufferAttribute(this.ablationPositions, 3);
+    posAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('position', posAttr);
     geo.setAttribute('color', new THREE.BufferAttribute(this.ablationColors, 3));
 
-    const canvas = document.createElement('canvas');
-    canvas.width = 64;
-    canvas.height = 64;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
-      grad.addColorStop(0, 'rgba(255,255,255,1)');
-      grad.addColorStop(0.3, 'rgba(255,215,0,0.85)');
-      grad.addColorStop(0.7, 'rgba(255,69,0,0.4)');
-      grad.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 64, 64);
-    }
-    const texture = new THREE.CanvasTexture(canvas);
-
     const mat = new THREE.PointsMaterial({
-      size: 24,
-      map: texture,
+      size: 26,
+      map: proceduralPBR.getSoftGlowSprite(),
+      alphaTest: 0.005,
       transparent: true,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       vertexColors: true,
+      fog: false,
     });
 
     this.ablationPoints = new THREE.Points(geo, mat);
+    this.ablationPoints.frustumCulled = false;
     this.root.add(this.ablationPoints);
   }
 
@@ -235,14 +251,10 @@ export class OrbitalDecayDebrisSystem {
    * Generates a single orbital entity with randomized decaying orbital parameters
    */
   private createEntity(id: number, type: OrbitalDebrisType, meshIndex: number): DecayingOrbitalEntity {
-    // Initial distance: between 1100m and 3400m
     const initialRadius = 1100 + Math.random() * 2300;
     const angle = Math.random() * Math.PI * 2;
-    // Base Keplerian angular speed (v_theta ~ 1 / sqrt(r))
     const baseSpeed = (0.28 + Math.random() * 0.22) * (1800 / Math.max(800, initialRadius));
-    // Vertical distance from accretion disk plane
     const verticalOffset = (Math.random() - 0.5) * (initialRadius * 0.28);
-    // Base orbital decay velocity (meters per second)
     const decayRate = 35 + Math.random() * 65;
     const baseScale = type === 'PLANETARY_SHARD' ? 1.4 + Math.random() * 2.2 : 0.8 + Math.random() * 1.8;
 
@@ -269,7 +281,7 @@ export class OrbitalDecayDebrisSystem {
       scale: new THREE.Vector3(baseScale, baseScale, baseScale),
       baseScale,
       stretchFactor: 1.0,
-      temperature: 300, // Kelvin equivalent
+      temperature: 300,
       active: true,
       isInfallActive: false,
       minHorizonRadius: this.horizonRadius * (1.05 + Math.random() * 0.25),
@@ -282,11 +294,6 @@ export class OrbitalDecayDebrisSystem {
   public setEventProgress(eventIndex: number): void {
     this.currentEventIndex = Math.max(1, Math.min(66, eventIndex));
 
-    // Scale decay rate based on catastrophe events
-    // Event 01-10: 1.0 -> 1.5x
-    // Event 11-20: 1.5 -> 2.5x
-    // Event 21-35: 2.5 -> 4.5x
-    // Event 36-66: Escalating structural and orbital debris infall
     const progress = (this.currentEventIndex - 1) / 65;
     this.eventDecayMultiplier = 1.0 + Math.pow(progress, 1.4) * 7.5;
     this.tidalShearMultiplier = 1.0 + Math.pow(progress, 1.2) * 6.0;
@@ -296,15 +303,17 @@ export class OrbitalDecayDebrisSystem {
    * Spawns an energetic ISCO vaporization plasma flare when a body strikes the event horizon
    */
   private triggerImpactFlare(pos: THREE.Vector3, scale = 1.0): void {
-    const geo = new THREE.SphereGeometry(18 * scale, 12, 12);
     const mat = new THREE.MeshBasicMaterial({
       color: 0xfff0aa,
       transparent: true,
       opacity: 0.95,
       blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
     });
-    const mesh = new THREE.Mesh(geo, mat);
+    const mesh = new THREE.Mesh(this.sharedFlareGeo, mat);
     mesh.position.copy(pos);
+    mesh.scale.setScalar(scale);
     this.impactFlaresGroup.add(mesh);
 
     this.activeFlares.push({
@@ -317,11 +326,10 @@ export class OrbitalDecayDebrisSystem {
   }
 
   /**
-   * Per-frame physics and orbital decay update
+   * Per-frame physics and orbital decay update (zero per-frame heap allocations)
    */
   public update(dt: number): void {
     const delta = Math.max(0, Math.min(dt, 0.2));
-    const dummy = new THREE.Object3D();
     const ablPos = this.ablationPositions;
     let ablIdx = 0;
 
@@ -329,23 +337,22 @@ export class OrbitalDecayDebrisSystem {
       const e = this.entities[i];
       if (!e.active) continue;
 
-      // 1. Keplerian Angular Acceleration as radius shrinks (conservation of angular momentum)
+      // 1. Keplerian Angular Acceleration as radius shrinks
       const rRatio = Math.max(0.2, e.radius / e.initialRadius);
       const currentAngularSpeed = (e.speed / Math.pow(rRatio, 0.65)) * (1.0 + (this.currentEventIndex - 1) * 0.035);
       e.angle += delta * currentAngularSpeed;
 
-      // 2. Gravitational orbital decay (losing orbit and falling inward)
+      // 2. Gravitational orbital decay
       const currentDecay = e.decayRate * this.eventDecayMultiplier * (1.0 + 1200 / Math.max(400, e.radius));
       e.radius -= delta * currentDecay;
 
-      // 3. Incline damping: Gas drag in accretion disk flattens vertical orbit into disk plane
+      // 3. Incline damping
       const flattenFactor = Math.min(1.0, e.radius / 1400);
       e.verticalOffset = THREE.MathUtils.lerp(e.verticalOffset, 0, delta * (1.2 - flattenFactor * 0.8));
 
-      // 4. Compute 3D Cartesian coordinates relative to Black Hole Center
+      // 4. 3D Cartesian coordinates relative to Black Hole Center
       const cosA = Math.cos(e.angle);
       const sinA = Math.sin(e.angle);
-      // Slight tilt of accretion disk plane
       const worldX = this.blackHolePosition.x + cosA * e.radius;
       const worldY = this.blackHolePosition.y + e.verticalOffset + Math.sin(e.angle * 2.0) * (e.radius * this.accretionPlaneTilt * 0.15);
       const worldZ = this.blackHolePosition.z + sinA * e.radius;
@@ -353,10 +360,7 @@ export class OrbitalDecayDebrisSystem {
       // 5. Tidal Spaghettification & Thermal Heating inside Accretion Disk Zone
       if (e.radius < 1200) {
         e.isInfallActive = true;
-        // Thermal incandescence: heats up dramatically as it approaches ISCO
         e.temperature = THREE.MathUtils.lerp(300, 12000, 1.0 - Math.max(0, e.radius - e.minHorizonRadius) / (1200 - e.minHorizonRadius));
-
-        // Tidal radial stretch along infall vector
         const stretch = 1.0 + Math.pow(1.0 - e.radius / 1200, 1.5) * 3.5 * this.tidalShearMultiplier;
         e.stretchFactor = Math.min(5.5, stretch);
       } else {
@@ -375,10 +379,9 @@ export class OrbitalDecayDebrisSystem {
 
       // 7. Check terminal horizon crossing (ISCO plunge & vaporization)
       if (e.radius <= e.minHorizonRadius) {
-        // Vaporize with relativistic flash
-        this.triggerImpactFlare(new THREE.Vector3(worldX, worldY, worldZ), e.baseScale);
+        _flarePos.set(worldX, worldY, worldZ);
+        this.triggerImpactFlare(_flarePos, e.baseScale);
 
-        // Respawn in high outer orbit with new randomized trajectory
         e.radius = 2200 + Math.random() * 1400;
         e.initialRadius = e.radius;
         e.angle = Math.random() * Math.PI * 2;
@@ -392,29 +395,41 @@ export class OrbitalDecayDebrisSystem {
       e.rotation.y += e.rotationSpeed.y * delta;
       e.rotation.z += e.rotationSpeed.z * delta;
 
-      // 9. Update Instanced Matrix
-      dummy.position.set(worldX, worldY, worldZ);
-      dummy.rotation.copy(e.rotation);
-      // Elongate along radial plunge direction
-      dummy.scale.set(
+      // 9. Update Instanced Matrix & Per-Instance Thermal Heating Color
+      _debrisDummy.position.set(worldX, worldY, worldZ);
+      _debrisDummy.rotation.copy(e.rotation);
+      _debrisDummy.scale.set(
         e.baseScale / Math.sqrt(e.stretchFactor),
         e.baseScale / Math.sqrt(e.stretchFactor),
         e.baseScale * e.stretchFactor
       );
-      dummy.updateMatrix();
+      _debrisDummy.updateMatrix();
+
+      const heatNorm = THREE.MathUtils.clamp((e.temperature - 300) / 11700, 0, 1);
+      if (heatNorm < 0.55) {
+        _tempColor.lerpColors(_coldRockColor, _emberColor, heatNorm / 0.55);
+      } else {
+        _tempColor.lerpColors(_emberColor, _incandescentColor, (heatNorm - 0.55) / 0.45);
+      }
 
       if (e.type === 'METEOROID_CRAGGY') {
-        this.meteoroidInstancedMesh.setMatrixAt(e.meshIndex, dummy.matrix);
+        this.meteoroidInstancedMesh.setMatrixAt(e.meshIndex, _debrisDummy.matrix);
+        this.meteoroidInstancedMesh.setColorAt(e.meshIndex, _tempColor);
       } else if (e.type === 'STATION_TRUSS') {
-        this.spaceDebrisInstancedMesh.setMatrixAt(e.meshIndex, dummy.matrix);
+        this.spaceDebrisInstancedMesh.setMatrixAt(e.meshIndex, _debrisDummy.matrix);
+        this.spaceDebrisInstancedMesh.setColorAt(e.meshIndex, _tempColor);
       } else if (e.type === 'PLANETARY_SHARD') {
-        this.planetaryShardInstancedMesh.setMatrixAt(e.meshIndex, dummy.matrix);
+        this.planetaryShardInstancedMesh.setMatrixAt(e.meshIndex, _debrisDummy.matrix);
+        this.planetaryShardInstancedMesh.setColorAt(e.meshIndex, _tempColor);
       }
     }
 
     this.meteoroidInstancedMesh.instanceMatrix.needsUpdate = true;
     this.spaceDebrisInstancedMesh.instanceMatrix.needsUpdate = true;
     this.planetaryShardInstancedMesh.instanceMatrix.needsUpdate = true;
+    if (this.meteoroidInstancedMesh.instanceColor) this.meteoroidInstancedMesh.instanceColor.needsUpdate = true;
+    if (this.spaceDebrisInstancedMesh.instanceColor) this.spaceDebrisInstancedMesh.instanceColor.needsUpdate = true;
+    if (this.planetaryShardInstancedMesh.instanceColor) this.planetaryShardInstancedMesh.instanceColor.needsUpdate = true;
 
     // Update particle spark trails buffer
     if (this.ablationPoints) {
@@ -429,7 +444,6 @@ export class OrbitalDecayDebrisSystem {
       const prog = fl.age / fl.maxAge;
       if (prog >= 1.0) {
         this.impactFlaresGroup.remove(fl.mesh);
-        fl.mesh.geometry.dispose();
         fl.mat.dispose();
         this.activeFlares.splice(f, 1);
       } else {
@@ -453,13 +467,14 @@ export class OrbitalDecayDebrisSystem {
     this.planetaryShardInstancedMesh.geometry.dispose();
     (this.planetaryShardInstancedMesh.material as THREE.Material).dispose();
 
+    this.sharedFlareGeo?.dispose();
+
     if (this.ablationPoints) {
       this.ablationPoints.geometry.dispose();
       (this.ablationPoints.material as THREE.Material).dispose();
     }
 
     this.activeFlares.forEach(fl => {
-      fl.mesh.geometry.dispose();
       fl.mat.dispose();
     });
     this.activeFlares = [];

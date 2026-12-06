@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import { MassiveBlackHoleEnvironment, BlackHoleQuality } from './environment/massiveBlackHoleEnvironment';
+import { proceduralPBR } from './rendering/ProceduralPBRTextures';
 
 export { MassiveBlackHoleEnvironment, type BlackHoleQuality };
+
+const _bhToCenter = new THREE.Vector3();
+const _bhForward = new THREE.Vector3(0, 0, 1);
+const _planetCollisionTarget = new THREE.Vector3(-1440, 500, -3240);
 
 export type SingularityPhase =
   | 'RACING'
@@ -68,22 +73,45 @@ export class AccretionDiskManager {
         uniform vec3 innerColor;
         uniform vec3 outerColor;
         varying vec2 vUv;
+        float hash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+        float vnoise(vec2 p) {
+          vec2 i = floor(p), f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+            mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
         void main() {
-          float dist = length(vUv - 0.5) * 2.0;
-          float angle = atan(vUv.y - 0.5, vUv.x - 0.5);
-          float spiral = sin(angle * 6.0 + dist * 10.0 - time * 3.0) * 0.5 + 0.5;
-          // 3-knot orbital perturbation (Sagittarius A* signature)
-          float sgrAKnots = pow(0.5 + 0.5 * sin(angle * 3.0 - time * 2.2), 3.0);
-          float alpha = smoothstep(0.1, 0.4, dist) * smoothstep(1.0, 0.6, dist) * (0.6 + 0.4 * spiral);
-          vec3 col = mix(innerColor, outerColor, dist);
-          col += vec3(1.0, 0.9, 0.3) * (pow(spiral, 3.0) * 0.9 + sgrAKnots * 0.7);
-          gl_FragColor = vec4(col, alpha * 0.9);
+          vec2 uvCentered = vUv - 0.5;
+          float dist = length(uvCentered) * 2.0;
+          float angle = atan(uvCentered.y, uvCentered.x);
+          float keplerShear = 1.6 / pow(max(dist, 0.16), 1.15);
+          float swirlAngle = angle - time * keplerShear;
+          float fbm = vnoise(vec2(cos(swirlAngle) * 3.5 + dist * 6.0, sin(swirlAngle) * 3.5 - time * 0.7)) * 0.65
+                    + vnoise(vec2(angle * 4.0 + dist * 14.0, time * 1.4)) * 0.35;
+          float spiral = sin(angle * 6.0 + dist * 12.0 - time * 3.2 + fbm * 2.5) * 0.5 + 0.5;
+          // 3-knot orbital perturbation (Sagittarius A* signature) + view-fixed Doppler beaming
+          float sgrAKnots = pow(0.5 + 0.5 * sin(angle * 3.0 - time * 2.0), 3.0);
+          float doppler = 0.65 + 0.55 * sin(angle + 0.4);
+          float envelope = smoothstep(0.12, 0.36, dist) * smoothstep(1.0, 0.56, dist);
+          float alpha = envelope * (0.52 + 0.48 * (spiral * 0.6 + fbm * 0.4));
+          vec3 col = mix(innerColor, outerColor, smoothstep(0.15, 0.92, dist));
+          col += vec3(1.0, 0.92, 0.42) * (pow(spiral, 3.0) * 0.75 + sgrAKnots * 0.65);
+          col *= doppler;
+          gl_FragColor = vec4(clamp(col, 0.0, 2.2), clamp(alpha * 0.92, 0.0, 0.95));
         }
       `,
       transparent: true,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      fog: false,
     });
 
     this.mesh = new THREE.Mesh(geom, this.material);
@@ -111,25 +139,54 @@ export class EventHorizonManager {
   public mesh: THREE.Mesh;
   public horizonRadius: number;
   private pulseTimer = 0;
+  private auraMat: THREE.ShaderMaterial;
 
   constructor(scene: THREE.Scene, radius: number = 140) {
     this.horizonRadius = radius;
-    const geom = new THREE.SphereGeometry(radius, 48, 48);
+    const geom = new THREE.SphereGeometry(radius, 56, 40);
     const mat = new THREE.MeshBasicMaterial({
       color: 0x000000,
       wireframe: false,
+      fog: false,
     });
     this.mesh = new THREE.Mesh(geom, mat);
 
-    // Glow boundary aura — Sagittarius A* incandescent fiery amber/red
-    const auraGeom = new THREE.SphereGeometry(radius * 1.05, 32, 32);
-    const auraMat = new THREE.MeshBasicMaterial({
-      color: 0xff3b00,
-      wireframe: true,
+    // Smooth Fresnel Photon Lensing Halo — Sagittarius A* incandescent fiery amber/red
+    const auraGeom = new THREE.SphereGeometry(radius * 1.14, 48, 32);
+    this.auraMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uIntensity: { value: 1.0 },
+      },
+      vertexShader: `
+        varying vec3 vNormal;
+        varying vec3 vViewPos;
+        void main() {
+          vNormal = normalize(normalMatrix * normal);
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          vViewPos = -mv.xyz;
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uIntensity;
+        varying vec3 vNormal;
+        varying vec3 vViewPos;
+        void main() {
+          float rim = pow(clamp(1.0 - abs(dot(normalize(vNormal), normalize(vViewPos))), 0.0, 1.0), 3.0);
+          float pulse = 0.88 + 0.12 * sin(uTime * 3.5);
+          vec3 col = mix(vec3(0.95, 0.22, 0.02), vec3(1.0, 0.88, 0.35), pow(rim, 1.8));
+          gl_FragColor = vec4(col * 1.6 * uIntensity, clamp(rim * 0.85 * pulse, 0.0, 0.92));
+        }
+      `,
       transparent: true,
-      opacity: 0.45,
+      side: THREE.BackSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
     });
-    const aura = new THREE.Mesh(auraGeom, auraMat);
+    const aura = new THREE.Mesh(auraGeom, this.auraMat);
     this.mesh.add(aura);
 
     scene.add(this.mesh);
@@ -137,6 +194,8 @@ export class EventHorizonManager {
 
   public update(dt: number, phase: SingularityPhase) {
     this.pulseTimer += dt;
+    this.auraMat.uniforms.uTime.value = this.pulseTimer;
+    this.auraMat.uniforms.uIntensity.value = phase === 'COLLAPSE' ? 1.45 : 1.0;
     const scale = 1.0 + Math.sin(this.pulseTimer * 3) * (phase === 'COLLAPSE' ? 0.08 : 0.02);
     this.mesh.scale.set(scale, scale, scale);
   }
@@ -147,7 +206,13 @@ export class EventHorizonManager {
 
   public dispose(scene: THREE.Scene) {
     scene.remove(this.mesh);
-    this.mesh.geometry.dispose();
+    this.mesh.traverse(obj => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry?.dispose();
+        if (Array.isArray(obj.material)) obj.material.forEach(m => m.dispose());
+        else obj.material?.dispose();
+      }
+    });
   }
 }
 
@@ -161,10 +226,10 @@ export class GravityFieldManager {
   }
 
   public calculatePull(shipPos: THREE.Vector3, phaseMultiplier: number = 1.0): THREE.Vector3 {
-    const toCenter = this.center.clone().sub(shipPos);
-    const dist = Math.max(120, toCenter.length());
+    _bhToCenter.subVectors(this.center, shipPos);
+    const dist = Math.max(120, _bhToCenter.length());
     const force = (this.baseG * phaseMultiplier * 1000) / (dist * dist);
-    return toCenter.normalize().multiplyScalar(Math.min(force, 38));
+    return _bhToCenter.normalize().multiplyScalar(Math.min(force, 38)).clone();
   }
 }
 
@@ -217,6 +282,7 @@ export class GravityWaveManager {
     this.waves.forEach(w => {
       this.scene.remove(w);
       w.geometry.dispose();
+      (w.material as THREE.Material)?.dispose();
     });
     this.waves = [];
   }
@@ -322,6 +388,7 @@ export class BlackHoleHazardManager {
     this.hazards.forEach(h => {
       this.scene.remove(h);
       h.geometry.dispose();
+      (h.material as THREE.Material)?.dispose();
     });
     this.hazards = [];
   }
@@ -428,9 +495,9 @@ export class BlackHoleManager {
     const gravityForce = this.gravityField.calculatePull(shipPos, mult);
     this.gravityShield.update(dt, gravityForce.length());
 
-    // Slingshot evaluation
-    const toCenter = center.clone().sub(shipPos).normalize();
-    const slingshotMult = this.slingshot.evaluateSlingshot(new THREE.Vector3(0, 0, 1), toCenter, currentSpeed);
+    // Slingshot evaluation (scratch vectors avoid per-frame allocations)
+    _bhToCenter.subVectors(center, shipPos).normalize();
+    const slingshotMult = this.slingshot.evaluateSlingshot(_bhForward, _bhToCenter, currentSpeed);
 
     // Escape trigger
     const escaped = !!(this.isEscapeOpen && this.escapePortal && shipPos.distanceTo(this.escapePortal.position) < 45);
@@ -464,6 +531,7 @@ export class BlackHoleManager {
     if (this.escapePortal) {
       this.scene.remove(this.escapePortal);
       this.escapePortal.geometry.dispose();
+      (this.escapePortal.material as THREE.Material)?.dispose();
     }
   }
 }
@@ -548,17 +616,24 @@ export class FinalCollapseManager {
     root.name = 'FinalCollapse_EvacuationTower';
     root.position.copy(safeZoneCenter);
 
+    const hullTex = proceduralPBR.getHullArmorTextures(3, 3);
     const towerMat = new THREE.MeshStandardMaterial({
-      color: 0x17243a,
+      color: 0x1e304d,
+      normalMap: hullTex.normalMap,
+      roughnessMap: hullTex.roughnessMap,
+      metalnessMap: hullTex.metalnessMap,
       emissive: 0x07101c,
       metalness: 0.85,
       roughness: 0.3,
     });
     const frameMat = new THREE.MeshStandardMaterial({
-      color: 0x2e8ca8,
+      color: 0x38a3c4,
+      normalMap: hullTex.normalMap,
+      roughnessMap: hullTex.roughnessMap,
+      metalnessMap: hullTex.metalnessMap,
       emissive: 0x063746,
       metalness: 0.9,
-      roughness: 0.2,
+      roughness: 0.22,
     });
 
     const tower = new THREE.Mesh(new THREE.CylinderGeometry(34, 42, 120, 12), towerMat);
@@ -574,10 +649,13 @@ export class FinalCollapseManager {
     root.add(basement);
 
     const doorMat = new THREE.MeshStandardMaterial({
-      color: 0x10151e,
+      color: 0x1a2230,
+      normalMap: hullTex.normalMap,
+      roughnessMap: hullTex.roughnessMap,
+      metalnessMap: hullTex.metalnessMap,
       emissive: 0x2a0610,
       metalness: 0.95,
-      roughness: 0.22,
+      roughness: 0.24,
     });
     const blastDoor = new THREE.Mesh(new THREE.BoxGeometry(30, 9, 2.5), doorMat);
     blastDoor.position.set(0, 5, 30);
@@ -881,34 +959,72 @@ export class PlanetaryCollisionVisuals {
     this.root = new THREE.Group();
     this.root.name = 'PlanetaryCollisionSystem';
 
-    // Planet A: Large Gas giant with rings
-    const geoA = new THREE.SphereGeometry(260, 32, 32);
+    const { surface, ringMap } = proceduralPBR.getPlanetTextures();
+    const rockTex = proceduralPBR.getAsteroidRockTextures();
+
+    // Planet A: Large Gas giant with PBR textures, atmosphere rim & Cassini rings
+    const geoA = new THREE.SphereGeometry(260, 48, 36);
     const matA = new THREE.MeshStandardMaterial({
-      color: 0x2563eb,
-      roughness: 0.65,
+      color: 0x93c5fd,
+      map: surface.map,
+      normalMap: surface.normalMap,
+      normalScale: new THREE.Vector2(1.2, 1.2),
+      roughnessMap: surface.roughnessMap,
+      roughness: 0.72,
       metalness: 0.1,
       emissive: 0x1e3a8a,
-      emissiveIntensity: 0.4,
+      emissiveMap: surface.emissiveMap,
+      emissiveIntensity: 0.55,
     });
     this.planetA = new THREE.Mesh(geoA, matA);
     this.planetA.position.set(-1500, 480, -3200);
 
-    const ringGeo = new THREE.RingGeometry(310, 480, 48);
+    const atmoMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(274, 32, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.2,
+        side: THREE.BackSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.planetA.add(atmoMesh);
+
+    const ringInner = 310;
+    const ringOuter = 490;
+    const ringGeo = new THREE.RingGeometry(ringInner, ringOuter, 72, 2);
+    const rPos = ringGeo.attributes.position;
+    const rUv = ringGeo.attributes.uv;
+    for (let i = 0; i < rPos.count; i++) {
+      const vx = rPos.getX(i);
+      const vy = rPos.getY(i);
+      const rad = Math.hypot(vx, vy);
+      rUv.setXY(i, THREE.MathUtils.clamp((rad - ringInner) / (ringOuter - ringInner), 0, 1), (Math.atan2(vy, vx) + Math.PI) / (Math.PI * 2));
+    }
+    rUv.needsUpdate = true;
+
     const ringMat = new THREE.MeshBasicMaterial({
-      color: 0x60a5fa,
+      map: ringMap,
+      color: 0x93c5fd,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.7,
+      depthWrite: false,
     });
     const rings = new THREE.Mesh(ringGeo, ringMat);
     rings.rotation.x = Math.PI / 3;
     this.planetA.add(rings);
     this.root.add(this.planetA);
 
-    // Planet B: Rocky red-hot fractured planet
-    const geoB = new THREE.SphereGeometry(170, 24, 24);
+    // Planet B: Rocky red-hot fractured planet with PBR basalt crater maps
+    const geoB = new THREE.SphereGeometry(170, 32, 24);
     const matB = new THREE.MeshStandardMaterial({
-      color: 0xea580c,
+      color: 0xfb923c,
+      map: rockTex.map,
+      normalMap: rockTex.normalMap,
+      roughnessMap: rockTex.roughnessMap,
       roughness: 0.85,
       metalness: 0.2,
       emissive: 0x9a3412,
@@ -925,6 +1041,7 @@ export class PlanetaryCollisionVisuals {
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
+      depthWrite: false,
     });
     this.flashMesh = new THREE.Mesh(flashGeo, flashMat);
     this.flashMesh.position.set(-1450, 490, -3250);
@@ -938,6 +1055,7 @@ export class PlanetaryCollisionVisuals {
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
+      depthWrite: false,
     });
     this.shockwaveMesh = new THREE.Mesh(swGeo, swMat);
     this.shockwaveMesh.position.copy(this.flashMesh.position);
@@ -962,12 +1080,17 @@ export class PlanetaryCollisionVisuals {
     debrisGeo.setAttribute('position', new THREE.BufferAttribute(debrisPositions, 3));
     const debrisMat = new THREE.PointsMaterial({
       color: 0xfb923c,
-      size: 14,
+      size: 20,
+      map: proceduralPBR.getSoftGlowSprite(),
+      alphaTest: 0.005,
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
     });
     this.debrisPoints = new THREE.Points(debrisGeo, debrisMat);
+    this.debrisPoints.frustumCulled = false;
     this.root.add(this.debrisPoints);
 
     scene.add(this.root);
@@ -982,32 +1105,26 @@ export class PlanetaryCollisionVisuals {
     const delta = Math.max(0, dt);
 
     if (!this.isCollided) {
-      // Gentle orbit drift
       this.planetA.rotation.y += delta * 0.04;
       this.planetB.rotation.y -= delta * 0.06;
     } else {
       this.collisionTimer += delta;
 
-      // Planet B moving rapidly into Planet A
       if (this.collisionTimer < 1.4) {
-        this.planetB.position.lerp(new THREE.Vector3(-1440, 500, -3240), delta * 2.5);
+        this.planetB.position.lerp(_planetCollisionTarget, delta * 2.5);
       } else {
-        // Impact occurs!
         this.planetB.visible = false;
         const progress = (this.collisionTimer - 1.4) / 4.0;
 
         if (progress <= 1.0) {
-          // Flash expansion and fade
           const flashScale = 1.0 + progress * 8.0;
           this.flashMesh.scale.set(flashScale, flashScale, flashScale);
           (this.flashMesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1.0 - progress * 1.4);
 
-          // Shockwave expands outward
           const swScale = 1.0 + progress * 24.0;
           this.shockwaveMesh.scale.set(swScale, swScale, swScale);
           (this.shockwaveMesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.9 - progress);
 
-          // Debris particles expand outward
           const posAttr = this.debrisPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
           const posArr = posAttr.array as Float32Array;
           for (let i = 0; i < this.debrisVelocities.length; i++) {
@@ -1025,8 +1142,11 @@ export class PlanetaryCollisionVisuals {
   public dispose() {
     this.scene.remove(this.root);
     this.root.traverse(o => {
-      const mesh = o as THREE.Mesh;
-      if (mesh.geometry) mesh.geometry.dispose();
+      if (o instanceof THREE.Mesh || o instanceof THREE.Points) {
+        o.geometry?.dispose();
+        if (Array.isArray(o.material)) o.material.forEach(m => m.dispose());
+        else o.material?.dispose();
+      }
     });
   }
 }
@@ -1153,12 +1273,17 @@ export class NeutronStarCollisionVisuals {
     debrisGeo.setAttribute('position', new THREE.BufferAttribute(debrisPositions, 3));
     const debrisMat = new THREE.PointsMaterial({
       color: 0xfacc15,
-      size: 16,
+      size: 22,
+      map: proceduralPBR.getSoftGlowSprite(),
+      alphaTest: 0.005,
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
     });
     this.goldDebrisPoints = new THREE.Points(debrisGeo, debrisMat);
+    this.goldDebrisPoints.frustumCulled = false;
     this.root.add(this.goldDebrisPoints);
 
     scene.add(this.root);
@@ -1173,43 +1298,36 @@ export class NeutronStarCollisionVisuals {
     const delta = Math.max(0, dt);
 
     if (!this.isMerged) {
-      // Accelerating death spiral orbit around barycenter
       this.orbitAngle += delta * 1.8;
       const radius = 280;
       this.starA.position.set(Math.cos(this.orbitAngle) * radius, Math.sin(this.orbitAngle * 0.5) * 40, Math.sin(this.orbitAngle) * radius);
       this.starB.position.set(-Math.cos(this.orbitAngle) * radius, -Math.sin(this.orbitAngle * 0.5) * 40, -Math.sin(this.orbitAngle) * radius);
 
-      // Lighthouse rotation
       this.starA.rotation.y += delta * 6.5;
       this.starB.rotation.y += delta * 7.2;
     } else {
       this.mergerTimer += delta;
 
       if (this.mergerTimer < 0.9) {
-        // Fast spiral into center
         const pIn = this.mergerTimer / 0.9;
         this.orbitAngle += delta * 8.0;
         const curR = 280 * (1.0 - pIn);
         this.starA.position.set(Math.cos(this.orbitAngle) * curR, 0, Math.sin(this.orbitAngle) * curR);
         this.starB.position.set(-Math.cos(this.orbitAngle) * curR, 0, -Math.sin(this.orbitAngle) * curR);
       } else {
-        // Collision / Kilonova Detonation!
         this.starA.visible = false;
         this.starB.visible = false;
         const progress = (this.mergerTimer - 0.9) / 4.5;
 
         if (progress <= 1.0) {
-          // Blinding kilonova core flash
           const flashScale = 1.0 + progress * 12.0;
           this.kilonovaFlashMesh.scale.set(flashScale, flashScale, flashScale);
           (this.kilonovaFlashMesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1.0 - progress * 1.5);
 
-          // Emerald-gold r-process shockwave expansion
           const swScale = 1.0 + progress * 28.0;
           this.kilonovaShockwaveMesh.scale.set(swScale, swScale, swScale);
           (this.kilonovaShockwaveMesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.95 - progress);
 
-          // Gold/platinum debris particles
           const posAttr = this.goldDebrisPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
           const posArr = posAttr.array as Float32Array;
           for (let i = 0; i < this.debrisVelocities.length; i++) {
@@ -1227,8 +1345,11 @@ export class NeutronStarCollisionVisuals {
   public dispose(): void {
     this.scene.remove(this.root);
     this.root.traverse(o => {
-      const mesh = o as THREE.Mesh;
-      if (mesh.geometry) mesh.geometry.dispose();
+      if (o instanceof THREE.Mesh || o instanceof THREE.Points) {
+        o.geometry?.dispose();
+        if (Array.isArray(o.material)) o.material.forEach(m => m.dispose());
+        else o.material?.dispose();
+      }
     });
   }
 }
@@ -1338,8 +1459,11 @@ export class TrackDestructionVisuals {
   public dispose() {
     this.scene.remove(this.root);
     this.root.traverse(o => {
-      const mesh = o as THREE.Mesh;
-      if (mesh.geometry) mesh.geometry.dispose();
+      if (o instanceof THREE.Mesh) {
+        o.geometry?.dispose();
+        if (Array.isArray(o.material)) o.material.forEach(m => m.dispose());
+        else o.material?.dispose();
+      }
     });
   }
 }
@@ -1360,33 +1484,44 @@ export class HolographicWarningSystem {
   }
 
   public spawnSign(position: THREE.Vector3, text: string, subtext: string) {
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 256;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.fillStyle = 'rgba(8, 4, 18, 0.85)';
-      ctx.fillRect(0, 0, 512, 256);
-      ctx.strokeStyle = '#ef4444';
-      ctx.lineWidth = 10;
-      ctx.strokeRect(6, 6, 500, 244);
+    let signMat: THREE.MeshBasicMaterial;
+    if (typeof document !== 'undefined') {
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 256;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = 'rgba(8, 4, 18, 0.85)';
+        ctx.fillRect(0, 0, 512, 256);
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 10;
+        ctx.strokeRect(6, 6, 500, 244);
 
-      ctx.fillStyle = '#f87171';
-      ctx.font = 'bold 36px monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText(text, 256, 88);
+        ctx.fillStyle = '#f87171';
+        ctx.font = 'bold 36px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(text, 256, 88);
 
-      ctx.fillStyle = '#38bdf8';
-      ctx.font = 'bold 24px monospace';
-      ctx.fillText(subtext, 256, 160);
+        ctx.fillStyle = '#38bdf8';
+        ctx.font = 'bold 24px monospace';
+        ctx.fillText(subtext, 256, 160);
+      }
+
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      signMat = new THREE.MeshBasicMaterial({
+        map: texture,
+        transparent: true,
+        side: THREE.DoubleSide,
+      });
+    } else {
+      signMat = new THREE.MeshBasicMaterial({
+        color: 0xef4444,
+        transparent: true,
+        opacity: 0.75,
+        side: THREE.DoubleSide,
+      });
     }
-
-    const texture = new THREE.CanvasTexture(canvas);
-    const signMat = new THREE.MeshBasicMaterial({
-      map: texture,
-      transparent: true,
-      side: THREE.DoubleSide,
-    });
     const signMesh = new THREE.Mesh(new THREE.PlaneGeometry(42, 21), signMat);
     signMesh.position.copy(position);
     this.root.add(signMesh);
@@ -1395,8 +1530,16 @@ export class HolographicWarningSystem {
   public dispose() {
     this.scene.remove(this.root);
     this.root.traverse(o => {
-      const mesh = o as THREE.Mesh;
-      if (mesh.geometry) mesh.geometry.dispose();
+      if (o instanceof THREE.Mesh) {
+        o.geometry?.dispose();
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        mats.forEach(m => {
+          if (m && 'map' in m && m.map instanceof THREE.Texture) {
+            m.map.dispose();
+          }
+          m?.dispose();
+        });
+      }
     });
   }
 }

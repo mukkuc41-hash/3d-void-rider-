@@ -302,8 +302,8 @@ export const TelemetryLayoutEditor: React.FC<TelemetryLayoutEditorProps> = ({
               <span className="text-xs font-mono uppercase tracking-widest text-cyan-400 block mb-3 flex items-center gap-2">
                 <Monitor className="w-4 h-4" /> GRAPHICS FIDELITY & RESOLUTION
               </span>
-              <div className="grid grid-cols-3 gap-2.5">
-                {(['LOW', 'MEDIUM', 'HIGH'] as GraphicsQuality[]).map(qual => {
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {(['LOW', 'MEDIUM', 'HIGH', 'ULTRA'] as GraphicsQuality[]).map(qual => {
                   const isSel = graphicsQuality === qual;
                   return (
                     <button
@@ -313,7 +313,7 @@ export const TelemetryLayoutEditor: React.FC<TelemetryLayoutEditorProps> = ({
                         sound.playMenuClick();
                         onSelectGraphicsQuality(qual);
                       }}
-                      className={`py-2 px-3 rounded-xl border text-center transition-all ${
+                      className={`py-2 px-2 rounded-xl border text-center transition-all ${
                         isSel
                           ? 'border-cyan-400 bg-cyan-950/60 text-cyan-300 shadow-[0_0_12px_#00f0ff]'
                           : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-white'
@@ -321,7 +321,13 @@ export const TelemetryLayoutEditor: React.FC<TelemetryLayoutEditorProps> = ({
                     >
                       <div className="text-xs font-ui font-black uppercase">{qual}</div>
                       <div className="text-[9px] font-mono text-slate-400 mt-0.5">
-                        {qual === 'LOW' ? '1.0x RES' : qual === 'MEDIUM' ? '1.25x RES' : 'RETINA 2.0x'}
+                        {qual === 'LOW'
+                          ? '1.0x FAST'
+                          : qual === 'MEDIUM'
+                          ? '1.25x BAL'
+                          : qual === 'HIGH'
+                          ? 'HDR + SHDW'
+                          : '2.0x MAX'}
                       </div>
                     </button>
                   );

@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import { GameMode, TrackId, AIDifficulty, GAME_MODE_CONFIGS, BlackHoleSubmodeId, CameraMode } from '../types';
 import { sound } from '../game/audio';
-import { BLACK_HOLE_SUBMODES as SUBMODES_DATA, BlackHoleSubmodeConfig } from '../game/blackHoleSubmodes';
+import { BLACK_HOLE_SUBMODES as SUBMODES_DATA } from '../game/blackHoleSubmodes';
 import { WholeBlackHoleView } from './WholeBlackHoleView';
 
 export interface ModeLaunchConfig {
@@ -517,82 +517,82 @@ export const GameModeSelectModal: React.FC<GameModeSelectModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md animate-fadeIn select-none">
-      <div className="relative w-full max-w-4xl bg-[#060c18]/95 border border-cyan-500/40 rounded-3xl p-5 sm:p-6 shadow-[0_0_50px_rgba(0,240,255,0.2)] flex flex-col max-h-[92vh] overflow-hidden">
-        {/* Modal Header */}
-        <div className="flex items-start justify-between pb-3 border-b border-cyan-500/20 shrink-0">
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-xl bg-cyan-950/70 border border-cyan-400/60 flex items-center justify-center text-cyan-400 shadow-[0_0_12px_rgba(0,240,255,0.25)] shrink-0">
-              <Layers className="w-5 h-5 text-cyan-300" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-lg sm:text-xl font-ui font-black uppercase tracking-wider text-white">
-                  VOID-RIDER 3D — 21 GAME MODES
-                </h2>
-                <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 text-[10px] font-mono font-bold">
-                  21 PROTOCOLS
-                </span>
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-[#020611]/86 backdrop-blur-md animate-fadeIn select-none">
+      <div className="vr-bevel-frame vr-cut-lg w-full max-w-5xl max-h-[92vh] shadow-[0_24px_70px_rgba(0,0,0,0.85)]">
+        <div className="vr-bevel-inner vr-cut-lg vr-grid-backdrop p-4 sm:p-6 flex flex-col max-h-[92vh] overflow-hidden">
+          {/* Modal Header */}
+          <div className="flex items-start justify-between pb-3.5 border-b border-cyan-500/20 shrink-0 gap-3">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 vr-cut-sm bg-cyan-500/15 border border-cyan-400/60 flex items-center justify-center text-cyan-300 shrink-0">
+                <Layers className="w-5 h-5" />
               </div>
-              <p className="text-[11px] text-slate-400 font-mono mt-0.5">
-                Modes 01–20 remain unchanged. Mode 21 adds the Black Hole / Quantum Launch Pro experience with ten submodes.
-              </p>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-lg sm:text-xl font-ui font-black uppercase tracking-wider text-white">
+                    VOID-RIDER 3D — 21 GAME MODES
+                  </h2>
+                  <span className="px-2.5 py-0.5 vr-cut-sm bg-cyan-500/15 text-cyan-300 border border-cyan-500/40 text-[10px] font-mono font-bold tabular-nums">
+                    21 PROTOCOLS
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400 font-mono mt-0.5">
+                  Modes 01–20 + Mode 21 Black Hole / Quantum Launch Pro (10 Submodes).
+                </p>
+              </div>
             </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => {
                 sound.playMenuClick();
                 onClose();
               }}
-              className="p-1.5 rounded-xl bg-slate-900/80 border border-slate-700/80 text-slate-400 hover:text-white transition-colors"
+              className="min-w-[40px] min-h-[40px] p-2 vr-cut-sm vr-panel text-slate-300 hover:text-white hover:border-cyan-400/60 transition-colors cursor-pointer flex items-center justify-center shrink-0"
+              aria-label="Close Modes"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
-        </div>
 
-        {/* Category Filter Pills */}
-        <div className="flex items-center gap-1.5 overflow-x-auto py-2.5 shrink-0 scrollbar-none border-b border-slate-800/80">
-          {[
-            { id: 'ALL', label: 'ALL MODES (21)' },
-            { id: 'SINGULARITY', label: 'BLACK HOLE (2)' },
-            { id: 'CIRCUIT', label: 'CIRCUIT & SPEED (4)' },
-            { id: 'SURVIVAL', label: 'COMBAT & SURVIVAL (5)' },
-            { id: 'ANOMALY', label: 'ANOMALY HAZARDS (4)' },
-            { id: 'SPECIAL', label: 'SPECIALTY & HEIST (6)' },
-          ].map(tab => (
-            <button
-              key={tab.id}
-              onClick={() => {
-                sound.playMenuClick();
-                setFilterCategory(tab.id);
-              }}
-              className={`px-3 py-1 rounded-xl text-[11px] font-mono font-bold tracking-wider transition-all whitespace-nowrap ${
-                filterCategory === tab.id
-                  ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/80 shadow-[0_0_10px_rgba(0,240,255,0.2)]'
-                  : 'bg-slate-900/60 text-slate-400 border border-slate-800 hover:border-slate-700 hover:text-slate-200'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+          {/* Category Filter Strip */}
+          <div className="flex items-center gap-1.5 overflow-x-auto vr-scroll py-2.5 shrink-0 border-b border-cyan-500/15">
+            {[
+              { id: 'ALL', label: 'ALL MODES (21)' },
+              { id: 'SINGULARITY', label: 'BLACK HOLE (2)' },
+              { id: 'CIRCUIT', label: 'CIRCUIT & SPEED (4)' },
+              { id: 'SURVIVAL', label: 'COMBAT & SURVIVAL (5)' },
+              { id: 'ANOMALY', label: 'ANOMALY HAZARDS (4)' },
+              { id: 'SPECIAL', label: 'SPECIALTY & HEIST (6)' },
+            ].map(tab => (
+              <button
+                key={tab.id}
+                onClick={() => {
+                  sound.playMenuClick();
+                  setFilterCategory(tab.id);
+                }}
+                className={`min-h-[36px] px-3 py-1.5 vr-cut-sm text-[11px] font-mono font-bold tracking-wider transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  filterCategory === tab.id
+                    ? 'bg-cyan-400 text-[#020611]'
+                    : 'bg-[#040a18]/80 text-slate-400 border border-slate-800 hover:border-cyan-500/40 hover:text-slate-100'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
 
         {/* Dedicated Mode 21 — Black Hole / Quantum Launch Pro Selector */}
         {showBlackHoleSelector && selectedMode === ('BLACK_HOLE' as GameMode) ? (
-          <div className="my-3 flex-1 overflow-y-auto pr-1">
-            <div className="rounded-2xl border border-purple-500/40 bg-purple-950/15 p-4 shadow-[0_0_30px_rgba(168,85,247,0.12)]">
+          <div className="my-3 flex-1 overflow-y-auto vr-scroll pr-1">
+            <div className="vr-cut-md vr-panel-violet p-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
                 <div>
                   <div className="text-[10px] font-mono font-black tracking-[0.22em] text-purple-300">
                     MODE 21 — BLACK HOLE
                   </div>
-                  <h3 className="text-lg sm:text-xl font-ui font-black uppercase tracking-wider text-white mt-1">
+                  <h3 className="text-lg sm:text-xl font-ui font-black uppercase tracking-wider text-white mt-0.5">
                     QUANTUM LAUNCH PRO
                   </h3>
-                  <p className="text-[10px] sm:text-[11px] text-purple-300/80 font-mono mt-1">
-                    Select one of the 10 Black-Hole submodes. These are submodes of Mode 21.
+                  <p className="text-[11px] text-purple-200/80 font-mono mt-0.5">
+                    Select one of the 10 Black-Hole submodes.
                   </p>
                 </div>
 
@@ -601,7 +601,7 @@ export const GameModeSelectModal: React.FC<GameModeSelectModalProps> = ({
                     sound.playMenuClick();
                     setShowBlackHoleSelector(false);
                   }}
-                  className="self-start sm:self-auto px-3 py-1.5 rounded-xl bg-slate-900/80 border border-slate-700 text-[10px] font-mono font-bold text-slate-300 hover:text-white hover:border-slate-500 transition-colors"
+                  className="self-start sm:self-auto min-h-[38px] px-3.5 py-1.5 vr-cut-sm vr-panel text-xs font-mono font-bold text-slate-200 hover:text-white hover:border-cyan-400/60 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   ← BACK TO 21 MODES
                 </button>
@@ -619,28 +619,30 @@ export const GameModeSelectModal: React.FC<GameModeSelectModalProps> = ({
                         sound.playMenuClick();
                         setSelectedBlackHoleSubmode(submode.id as BlackHoleSubmodeId);
                       }}
-                      className={`text-left p-3 rounded-2xl border transition-all min-h-[108px] ${
+                      className={`text-left p-3 vr-cut-sm border transition-all min-h-[106px] cursor-pointer ${
                         isSelected
-                          ? 'bg-purple-900/40 border-purple-400 shadow-[0_0_18px_rgba(168,85,247,0.32)]'
-                          : 'bg-[#060e1b]/80 border-slate-800 hover:border-purple-500/50 hover:bg-purple-950/20'
+                          ? 'bg-purple-900/45 border-purple-400 shadow-[0_0_18px_rgba(168,85,247,0.3)]'
+                          : 'bg-[#040a18]/85 border-slate-800 hover:border-purple-500/50 hover:bg-purple-950/20'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <span className={`text-[10px] font-mono font-black ${
-                          isSelected ? 'text-purple-300' : 'text-slate-500'
-                        }`}>
+                        <span
+                          className={`text-[10px] font-mono font-black tabular-nums ${
+                            isSelected ? 'text-purple-300' : 'text-slate-500'
+                          }`}
+                        >
                           {submode.num}
                         </span>
-                        <SubmodeIcon className={`w-4 h-4 ${
-                          isSelected ? 'text-purple-300' : 'text-slate-500'
-                        }`} />
+                        <SubmodeIcon
+                          className={`w-4 h-4 ${isSelected ? 'text-purple-300' : 'text-slate-500'}`}
+                        />
                       </div>
 
                       <div className="mt-2">
                         <div className="text-[11px] font-ui font-black uppercase tracking-wide text-white leading-tight">
                           {submode.title}
                         </div>
-                        <div className="text-[9px] text-slate-400 font-mono leading-snug mt-1">
+                        <div className="text-[10px] text-slate-400 font-mono leading-snug mt-1">
                           {submode.subtitle}
                         </div>
                       </div>
@@ -650,30 +652,30 @@ export const GameModeSelectModal: React.FC<GameModeSelectModalProps> = ({
               </div>
 
               <div className="mt-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
-                <div className="lg:col-span-7 rounded-2xl border border-purple-500/20 bg-[#050b14]/90 p-4">
-                  <div className="text-[10px] font-mono font-black text-purple-300">
+                <div className="lg:col-span-7 vr-cut-md vr-panel p-4">
+                  <div className="text-[10px] font-mono font-black text-purple-300 tracking-wider">
                     SELECTED SUBMODE
                   </div>
 
                   {(() => {
-                    const selectedSubmode = BLACK_HOLE_SUBMODES.find(
-                      submode => submode.id === selectedBlackHoleSubmode
-                    ) || BLACK_HOLE_SUBMODES[0];
+                    const selectedSubmode =
+                      BLACK_HOLE_SUBMODES.find(submode => submode.id === selectedBlackHoleSubmode) ||
+                      BLACK_HOLE_SUBMODES[0];
                     const SelectedIcon = selectedSubmode.icon;
 
                     return (
                       <div className="mt-2 flex items-start gap-3">
-                        <div className="w-11 h-11 rounded-xl bg-purple-900/70 border border-purple-400/60 flex items-center justify-center shrink-0">
-                          <SelectedIcon className="w-5 h-5 text-purple-300" />
+                        <div className="w-11 h-11 vr-cut-sm bg-purple-900/60 border border-purple-400/60 flex items-center justify-center shrink-0">
+                          <SelectedIcon className="w-5 h-5 text-purple-200" />
                         </div>
                         <div>
-                          <div className="text-[9px] font-mono font-black text-purple-400">
+                          <div className="text-[10px] font-mono font-black text-purple-300 tabular-nums">
                             SUBMODE {selectedSubmode.num} / 10
                           </div>
                           <h4 className="text-base font-ui font-black uppercase tracking-wide text-white mt-0.5">
                             {selectedSubmode.title}
                           </h4>
-                          <p className="text-[10px] text-slate-400 font-mono mt-1">
+                          <p className="text-[11px] text-slate-400 font-mono mt-1">
                             {selectedSubmode.subtitle}
                           </p>
                         </div>
@@ -681,14 +683,20 @@ export const GameModeSelectModal: React.FC<GameModeSelectModalProps> = ({
                     );
                   })()}
 
-                  <div className="mt-3 p-3 rounded-xl bg-purple-950/25 border border-purple-500/30 text-[10px] text-purple-200 font-mono leading-relaxed space-y-1.5">
+                  <div className="mt-3 p-3 vr-cut-sm bg-purple-950/30 border border-purple-500/30 text-[11px] text-purple-200 font-mono leading-relaxed space-y-1.5">
                     <div className="text-cyan-300 font-bold flex items-center gap-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-cyan-400" />
-                      <span>QUANTUM LAUNCH PRO EXPANSION:</span>
+                      <span className="w-1.5 h-1.5 bg-cyan-400 rotate-45" />
+                      <span>QUANTUM LAUNCH PRO EXPANSION</span>
                     </div>
-                    <div>• <strong className="text-white">Expanded Routes:</strong> 3 connected branches (Orbital Accelerator with +120 km/h Boost Gates, Accretion Chasm with Plasma Hazards, and Megastructure Hyper-Tunnel).</div>
-                    <div>• <strong className="text-white">Dynamic Environments:</strong> 4 Cosmic Biomes (Cryo-Nebula, Solar Flare Inferno, Magnetar Supernova, Event Horizon Redshift) with in-race toggle [E].</div>
-                    <div>• <strong className="text-white">Quantum Countdown Clock:</strong> Real-time millisecond countdown HUD, audible danger alerts, and 3D in-world holographic track gantries.</div>
+                    <div>
+                      • <strong className="text-white">Expanded Routes:</strong> 3 connected branches (Orbital Accelerator, Accretion Chasm, Megastructure Hyper-Tunnel).
+                    </div>
+                    <div>
+                      • <strong className="text-white">Dynamic Environments:</strong> 4 Cosmic Biomes with in-race biome toggle [E].
+                    </div>
+                    <div>
+                      • <strong className="text-white">Quantum Countdown:</strong> Millisecond countdown dial, audible danger alerts, and holographic track gantries.
+                    </div>
                   </div>
 
                   <button
@@ -696,103 +704,111 @@ export const GameModeSelectModal: React.FC<GameModeSelectModalProps> = ({
                       sound.playMenuClick();
                       setShowWholeBlackHoleCam(prev => !prev);
                     }}
-                    className={`w-full mt-3 py-2 px-3 rounded-xl border flex items-center justify-center gap-2 font-mono text-xs font-bold transition-all ${
+                    className={`w-full min-h-[40px] mt-3 py-2 px-3 vr-cut-sm border flex items-center justify-center gap-2 font-mono text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                       showWholeBlackHoleCam
-                        ? 'bg-purple-600/40 border-purple-400 text-purple-200 shadow-[0_0_15px_rgba(168,85,247,0.4)]'
-                        : 'bg-purple-950/40 border-purple-500/40 text-purple-300 hover:border-purple-400 hover:text-white'
+                        ? 'bg-purple-600/40 border-purple-400 text-purple-100'
+                        : 'bg-purple-950/40 border-purple-500/40 text-purple-200 hover:border-purple-400 hover:text-white'
                     }`}
                   >
-                    <Eye className="w-4 h-4 text-purple-300" />
-                    <span>{showWholeBlackHoleCam ? 'HIDE WHOLE BLACK HOLE VIEW' : 'CAMERA VIEW OF WHOLE BLACK HOLE'}</span>
+                    <Eye className="w-4 h-4 text-purple-300 shrink-0" />
+                    <span>
+                      {showWholeBlackHoleCam ? 'HIDE WHOLE BLACK HOLE VIEW' : 'CAMERA VIEW OF WHOLE BLACK HOLE'}
+                    </span>
                   </button>
                 </div>
 
-                <div className="lg:col-span-5 rounded-2xl border border-cyan-500/20 bg-[#050b14]/90 p-4">
-                  <div className="text-[10px] font-mono font-black text-cyan-300 mb-2">
-                    SUBMODE CONFIGURATION
-                  </div>
-
-                  <div className="space-y-2.5">
-                    <div>
-                      <label className="text-[10px] font-mono font-bold text-slate-400 uppercase tracking-wider block mb-1">
-                        ORBITAL SECTOR
-                      </label>
-                      <select
-                        value={selectedSector}
-                        onChange={e => setSelectedSector(e.target.value as TrackId)}
-                        className="w-full bg-[#081220] border border-cyan-500/30 rounded-xl px-2.5 py-1.5 text-xs text-white font-mono focus:border-cyan-400 focus:outline-none"
-                      >
-                        {SECTORS.map(sec => (
-                          <option key={sec.id} value={sec.id}>
-                            {sec.name} ({sec.difficulty})
-                          </option>
-                        ))}
-                      </select>
+                <div className="lg:col-span-5 vr-cut-md vr-panel p-4 flex flex-col justify-between">
+                  <div>
+                    <div className="text-[10px] font-mono font-black text-cyan-300 mb-2.5 tracking-wider">
+                      SUBMODE CONFIGURATION
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-3">
                       <div>
                         <label className="text-[10px] font-mono font-bold text-slate-400 uppercase tracking-wider block mb-1">
-                          DIFFICULTY
+                          ORBITAL SECTOR
                         </label>
                         <select
-                          value={difficulty}
-                          onChange={e => setDifficulty(e.target.value as AIDifficulty)}
-                          className="w-full bg-[#081220] border border-cyan-500/30 rounded-xl px-2.5 py-1.5 text-xs text-white font-mono focus:border-cyan-400 focus:outline-none"
+                          value={selectedSector}
+                          onChange={e => setSelectedSector(e.target.value as TrackId)}
+                          className="w-full min-h-[38px] bg-[#040a18] border border-cyan-500/35 vr-cut-sm px-3 py-1.5 text-xs text-white font-mono focus:border-cyan-400 focus:outline-none"
                         >
-                          <option value="RECRUIT">RECRUIT</option>
-                          <option value="STANDARD">STANDARD</option>
-                          <option value="ACE">ACE</option>
+                          {SECTORS.map(sec => (
+                            <option key={sec.id} value={sec.id}>
+                              {sec.name} ({sec.difficulty})
+                            </option>
+                          ))}
                         </select>
                       </div>
 
-                      <div>
-                        <label className="text-[10px] font-mono font-bold text-slate-400 uppercase tracking-wider block mb-1">
-                          LAPS
-                        </label>
-                        <select
-                          value={lapCount}
-                          onChange={e => setLapCount(Number(e.target.value))}
-                          className="w-full bg-[#081220] border border-cyan-500/30 rounded-xl px-2.5 py-1.5 text-xs text-white font-mono focus:border-cyan-400 focus:outline-none"
-                        >
-                          <option value="1">1 LAP (SPRINT)</option>
-                          <option value="2">2 LAPS (STANDARD)</option>
-                          <option value="3">3 LAPS (CHAMPIONSHIP)</option>
-                          <option value="5">5 LAPS (ENDURANCE)</option>
-                        </select>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="text-[10px] font-mono font-bold text-slate-400 uppercase tracking-wider block mb-1">
+                            DIFFICULTY
+                          </label>
+                          <select
+                            value={difficulty}
+                            onChange={e => setDifficulty(e.target.value as AIDifficulty)}
+                            className="w-full min-h-[38px] bg-[#040a18] border border-cyan-500/35 vr-cut-sm px-2.5 py-1.5 text-xs text-white font-mono focus:border-cyan-400 focus:outline-none"
+                          >
+                            <option value="RECRUIT">RECRUIT</option>
+                            <option value="STANDARD">STANDARD</option>
+                            <option value="ACE">ACE</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="text-[10px] font-mono font-bold text-slate-400 uppercase tracking-wider block mb-1">
+                            LAPS
+                          </label>
+                          <select
+                            value={lapCount}
+                            onChange={e => setLapCount(Number(e.target.value))}
+                            className="w-full min-h-[38px] bg-[#040a18] border border-cyan-500/35 vr-cut-sm px-2.5 py-1.5 text-xs text-white font-mono focus:border-cyan-400 focus:outline-none"
+                          >
+                            <option value="1">1 LAP (SPRINT)</option>
+                            <option value="2">2 LAPS (STANDARD)</option>
+                            <option value="3">3 LAPS (CHAMPIONSHIP)</option>
+                            <option value="5">5 LAPS (ENDURANCE)</option>
+                          </select>
+                        </div>
                       </div>
                     </div>
                   </div>
 
-                  <button
-                    onClick={() => handleLaunch()}
-                    className="w-full mt-4 py-2.5 px-4 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white shadow-[0_0_20px_rgba(168,85,247,0.4)] font-ui font-black uppercase tracking-wider text-xs flex items-center justify-center gap-2 transition-all"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current" />
-                    <span>LAUNCH BLACK HOLE</span>
-                  </button>
+                  <div className="mt-4 space-y-2">
+                    <button
+                      onClick={() => handleLaunch()}
+                      className="w-full min-h-[44px] py-2.5 px-4 vr-cut-sm bg-gradient-to-r from-purple-500 to-indigo-500 hover:from-purple-400 hover:to-indigo-400 text-white font-ui font-black uppercase tracking-wider text-xs flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap"
+                    >
+                      <Play className="w-4 h-4 fill-current shrink-0" />
+                      <span>LAUNCH BLACK HOLE</span>
+                    </button>
 
-                  <button
-                    onClick={() => handleLaunch('WHOLE_BLACK_HOLE')}
-                    className="w-full mt-2 py-2 px-3 rounded-xl bg-purple-950/70 border border-purple-400/60 hover:bg-purple-900/60 text-purple-200 text-xs font-mono font-bold flex items-center justify-center gap-2 transition-all shadow-[0_0_12px_rgba(168,85,247,0.25)]"
-                  >
-                    <Eye className="w-3.5 h-3.5 text-purple-300" />
-                    <span>LAUNCH IN WHOLE BLACK HOLE CAM</span>
-                  </button>
+                    <button
+                      onClick={() => handleLaunch('WHOLE_BLACK_HOLE')}
+                      className="w-full min-h-[40px] py-2 px-3 vr-cut-sm bg-purple-950/70 border border-purple-400/60 hover:bg-purple-900/60 text-purple-200 text-xs font-mono font-bold flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap"
+                    >
+                      <Eye className="w-3.5 h-3.5 text-purple-300 shrink-0" />
+                      <span>LAUNCH WHOLE BLACK HOLE CAM</span>
+                    </button>
+                  </div>
                 </div>
               </div>
 
-              {/* Camera View of Whole Black Hole in Submode */}
               {showWholeBlackHoleCam && (
                 <div className="mt-3">
                   {(() => {
-                    const cfg = SUBMODES_DATA.find(s => s.id === selectedBlackHoleSubmode) || SUBMODES_DATA[0];
+                    const cfg =
+                      SUBMODES_DATA.find(s => s.id === selectedBlackHoleSubmode) || SUBMODES_DATA[0];
                     return (
                       <WholeBlackHoleView
                         submode={cfg}
                         isInline={true}
                         onClose={() => setShowWholeBlackHoleCam(false)}
-                        onLaunchRace={(useWholeCam) => handleLaunch(useWholeCam ? 'WHOLE_BLACK_HOLE' : undefined)}
+                        onLaunchRace={useWholeCam =>
+                          handleLaunch(useWholeCam ? 'WHOLE_BLACK_HOLE' : undefined)
+                        }
                       />
                     );
                   })()}
@@ -801,211 +817,216 @@ export const GameModeSelectModal: React.FC<GameModeSelectModalProps> = ({
             </div>
           </div>
         ) : (
-        /* Main Content Area: Split 2-Column on Desktop */
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 my-3 flex-1 overflow-y-auto pr-1">
-          {/* Left Column: Scrollable List of Modes */}
-          <div className="lg:col-span-7 space-y-2 max-h-[52vh] overflow-y-auto pr-1">
-            {filteredProtocols.map(proto => {
-              const Icon = proto.icon;
-              const isSelected = selectedMode === proto.id;
+          /* Main Content Area: Split 2-Column on Desktop */
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 my-3 flex-1 overflow-y-auto vr-scroll pr-1">
+            {/* Left Column: Scrollable List of Modes */}
+            <div className="lg:col-span-7 space-y-2 max-h-[54vh] lg:max-h-[60vh] overflow-y-auto vr-scroll pr-1">
+              {filteredProtocols.map(proto => {
+                const Icon = proto.icon;
+                const isSelected = selectedMode === proto.id;
 
-              return (
-                <div
-                  key={proto.id}
-                  onClick={() => {
-                    sound.playMenuClick();
-                    setSelectedMode(proto.id);
-                    setSelectedSector(proto.defaultTrack);
-                    setLapCount(proto.defaultLaps);
-                    if (proto.id === ('BLACK_HOLE' as GameMode)) {
-                      setShowBlackHoleSelector(true);
-                    } else {
-                      setShowBlackHoleSelector(false);
-                    }
-                  }}
-                  className={`p-3 rounded-2xl border transition-all cursor-pointer text-left ${
-                    isSelected
-                      ? proto.isBlackHole
-                        ? 'bg-purple-950/40 border-purple-400 shadow-[0_0_22px_rgba(168,85,247,0.35)]'
-                        : 'bg-[#08172c] border-cyan-400 shadow-[0_0_18px_rgba(0,240,255,0.25)]'
-                      : 'bg-[#060e1b]/80 border-slate-800/90 hover:border-slate-700 hover:bg-[#081222]'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2.5">
-                    <div className="flex items-start gap-2.5">
-                      <div
-                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
-                          isSelected
-                            ? proto.isBlackHole
-                              ? 'bg-purple-900/80 border border-purple-400 text-purple-300'
-                              : 'bg-cyan-950 border border-cyan-400 text-cyan-300'
-                            : 'bg-slate-900 border border-slate-800 text-slate-400'
-                        }`}
-                      >
-                        <Icon className="w-4 h-4" />
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-[11px] font-mono font-black text-cyan-400/80">
-                            {proto.num}
-                          </span>
-                          <h3 className="text-sm font-ui font-black uppercase tracking-wide text-white">
-                            {proto.title}
-                          </h3>
-                        </div>
-                        <p className="text-[11px] text-slate-400 line-clamp-1 mt-0.5">
-                          {proto.subtitle}
-                        </p>
-                      </div>
-                    </div>
-                    <span className={`px-2 py-0.5 rounded-full text-[9px] font-mono font-bold tracking-wider shrink-0 border ${proto.badgeColor}`}>
-                      {proto.badge}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Right Column: Active Mode Details & Launch Configuration */}
-          <div className="lg:col-span-5 bg-[#050b14]/90 border border-cyan-500/20 rounded-2xl p-4 flex flex-col justify-between">
-            <div>
-              {/* Selected Mode Header */}
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-mono font-black text-cyan-400">
-                  MODE {activeDef.num}
-                </span>
-                <span className={`px-2 py-0.5 rounded-full text-[9px] font-mono font-bold border ${activeDef.badgeColor}`}>
-                  {activeDef.badge}
-                </span>
-              </div>
-              <h3 className="text-base font-ui font-black uppercase tracking-wider text-white mt-1">
-                {activeDef.title}
-              </h3>
-              <p className="text-[11px] text-cyan-300/80 font-mono mt-0.5">
-                {activeDef.subtitle}
-              </p>
-
-              <div className="mt-2.5 p-3 rounded-xl bg-slate-950/60 border border-slate-800/80 text-[11px] text-slate-300 leading-relaxed font-sans">
-                {activeDef.desc}
-              </div>
-
-              {/* Black Hole Exclusivity Notice for Mode 01 */}
-              {activeDef.isBlackHole && (
-                <div className="mt-2.5 p-2.5 rounded-xl bg-purple-950/30 border border-purple-500/40 text-[10px] font-mono text-purple-300 leading-snug">
-                  ★ EXCLUSIVE BLACK HOLE CORE: Accretion Disk, Event Horizon Danger Zone, Slingshot Boost Physics & Escape Portal active.
-                </div>
-              )}
-
-              {/* Mode Specification Matrix */}
-              {(() => {
-                const config = GAME_MODE_CONFIGS[selectedMode];
-                if (!config) return null;
                 return (
-                  <div className="mt-2.5 space-y-1.5 p-2.5 rounded-xl bg-slate-950/70 border border-cyan-500/20 text-[10px] font-mono">
-                    <div>
-                      <span className="text-cyan-400 font-bold">OBJECTIVE: </span>
-                      <span className="text-slate-200">{config.objective}</span>
-                    </div>
-                    <div>
-                      <span className="text-emerald-400 font-bold">WIN: </span>
-                      <span className="text-slate-300">{config.winCondition}</span>
-                    </div>
-                    <div>
-                      <span className="text-rose-400 font-bold">LOSS: </span>
-                      <span className="text-slate-300">{config.lossCondition}</span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1 pt-1">
-                      <span className="text-amber-400 font-bold mr-1">HAZARDS:</span>
-                      {config.hazards.map((h, i) => (
-                        <span key={i} className="px-1.5 py-0.2 rounded bg-amber-950/60 border border-amber-600/40 text-[9px] text-amber-300">
-                          {h}
-                        </span>
-                      ))}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                      <span className="text-cyan-400 font-bold mr-1">MECHANICS:</span>
-                      {config.mechanics.map((m, i) => (
-                        <span key={i} className="px-1.5 py-0.2 rounded bg-cyan-950/60 border border-cyan-500/40 text-[9px] text-cyan-300">
-                          {m}
-                        </span>
-                      ))}
+                  <div
+                    key={proto.id}
+                    onClick={() => {
+                      sound.playMenuClick();
+                      setSelectedMode(proto.id);
+                      setSelectedSector(proto.defaultTrack);
+                      setLapCount(proto.defaultLaps);
+                      if (proto.id === ('BLACK_HOLE' as GameMode)) {
+                        setShowBlackHoleSelector(true);
+                      } else {
+                        setShowBlackHoleSelector(false);
+                      }
+                    }}
+                    className={`p-3 vr-cut-sm border transition-all cursor-pointer text-left ${
+                      isSelected
+                        ? proto.isBlackHole
+                          ? 'bg-purple-950/45 border-purple-400 shadow-[0_0_20px_rgba(168,85,247,0.28)]'
+                          : 'bg-cyan-950/35 border-cyan-400 shadow-[0_0_18px_rgba(0,240,255,0.22)]'
+                        : 'bg-[#040a18]/80 border-slate-800/90 hover:border-cyan-500/40 hover:bg-[#071124]'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <div
+                          className={`w-9 h-9 vr-cut-sm flex items-center justify-center shrink-0 mt-0.5 ${
+                            isSelected
+                              ? proto.isBlackHole
+                                ? 'bg-purple-900/80 border border-purple-400 text-purple-200'
+                                : 'bg-cyan-500/20 border border-cyan-400 text-cyan-300'
+                              : 'bg-slate-900 border border-slate-800 text-slate-400'
+                          }`}
+                        >
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] font-mono font-black text-cyan-400 tabular-nums">
+                              {proto.num}
+                            </span>
+                            <h3 className="text-sm font-ui font-black uppercase tracking-wide text-white truncate">
+                              {proto.title}
+                            </h3>
+                          </div>
+                          <p className="text-[11px] text-slate-400 line-clamp-1 mt-0.5">
+                            {proto.subtitle}
+                          </p>
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 vr-cut-sm text-[9px] font-mono font-bold tracking-wider shrink-0 border ${proto.badgeColor}`}
+                      >
+                        {proto.badge}
+                      </span>
                     </div>
                   </div>
                 );
-              })()}
+              })}
+            </div>
 
-              {/* Race Settings */}
-              <div className="mt-3.5 space-y-2.5">
-                <div>
-                  <label className="text-[10px] font-mono font-bold text-slate-400 uppercase tracking-wider block mb-1">
-                    ORBITAL SECTOR
-                  </label>
-                  <select
-                    value={selectedSector}
-                    onChange={e => setSelectedSector(e.target.value as TrackId)}
-                    className="w-full bg-[#081220] border border-cyan-500/30 rounded-xl px-2.5 py-1.5 text-xs text-white font-mono focus:border-cyan-400 focus:outline-none"
+            {/* Right Column: Active Mode Details & Launch Configuration */}
+            <div className="lg:col-span-5 vr-panel vr-cut-md p-4 flex flex-col justify-between">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-mono font-black text-cyan-400 tabular-nums">
+                    MODE {activeDef.num}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 vr-cut-sm text-[9px] font-mono font-bold border ${activeDef.badgeColor}`}
                   >
-                    {SECTORS.map(sec => (
-                      <option key={sec.id} value={sec.id}>
-                        {sec.name} ({sec.difficulty})
-                      </option>
-                    ))}
-                  </select>
+                    {activeDef.badge}
+                  </span>
+                </div>
+                <h3 className="text-base font-ui font-black uppercase tracking-wider text-white mt-1">
+                  {activeDef.title}
+                </h3>
+                <p className="text-[11px] text-cyan-300/85 font-mono mt-0.5">{activeDef.subtitle}</p>
+
+                <div className="mt-2.5 p-3 vr-cut-sm bg-[#040a18]/80 border border-slate-800 text-[11px] text-slate-300 leading-relaxed">
+                  {activeDef.desc}
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
+                {activeDef.isBlackHole && (
+                  <div className="mt-2.5 p-2.5 vr-cut-sm bg-purple-950/35 border border-purple-500/40 text-[10px] font-mono text-purple-200 leading-snug">
+                    ★ EXCLUSIVE BLACK HOLE CORE: Accretion Disk, Event Horizon Danger Zone, Slingshot Boost Physics & Escape Portal active.
+                  </div>
+                )}
+
+                {(() => {
+                  const config = GAME_MODE_CONFIGS[selectedMode];
+                  if (!config) return null;
+                  return (
+                    <div className="mt-2.5 space-y-1.5 p-2.5 vr-cut-sm bg-[#040a18]/85 border border-cyan-500/20 text-[10px] font-mono">
+                      <div>
+                        <span className="text-cyan-400 font-bold">OBJECTIVE: </span>
+                        <span className="text-slate-200">{config.objective}</span>
+                      </div>
+                      <div>
+                        <span className="text-emerald-400 font-bold">WIN: </span>
+                        <span className="text-slate-300">{config.winCondition}</span>
+                      </div>
+                      <div>
+                        <span className="text-rose-400 font-bold">LOSS: </span>
+                        <span className="text-slate-300">{config.lossCondition}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1 pt-1">
+                        <span className="text-amber-400 font-bold mr-1">HAZARDS:</span>
+                        {config.hazards.map((h, i) => (
+                          <span
+                            key={i}
+                            className="px-1.5 py-0.5 vr-cut-sm bg-amber-950/60 border border-amber-600/40 text-[9px] text-amber-200"
+                          >
+                            {h}
+                          </span>
+                        ))}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                        <span className="text-cyan-400 font-bold mr-1">MECHANICS:</span>
+                        {config.mechanics.map((m, i) => (
+                          <span
+                            key={i}
+                            className="px-1.5 py-0.5 vr-cut-sm bg-cyan-950/60 border border-cyan-500/40 text-[9px] text-cyan-200"
+                          >
+                            {m}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* Race Settings */}
+                <div className="mt-3.5 space-y-2.5">
                   <div>
                     <label className="text-[10px] font-mono font-bold text-slate-400 uppercase tracking-wider block mb-1">
-                      DIFFICULTY
+                      ORBITAL SECTOR
                     </label>
                     <select
-                      value={difficulty}
-                      onChange={e => setDifficulty(e.target.value as AIDifficulty)}
-                      className="w-full bg-[#081220] border border-cyan-500/30 rounded-xl px-2.5 py-1.5 text-xs text-white font-mono focus:border-cyan-400 focus:outline-none"
+                      value={selectedSector}
+                      onChange={e => setSelectedSector(e.target.value as TrackId)}
+                      className="w-full min-h-[38px] bg-[#040a18] border border-cyan-500/35 vr-cut-sm px-3 py-1.5 text-xs text-white font-mono focus:border-cyan-400 focus:outline-none"
                     >
-                      <option value="RECRUIT">RECRUIT</option>
-                      <option value="STANDARD">STANDARD</option>
-                      <option value="ACE">ACE</option>
+                      {SECTORS.map(sec => (
+                        <option key={sec.id} value={sec.id}>
+                          {sec.name} ({sec.difficulty})
+                        </option>
+                      ))}
                     </select>
                   </div>
 
-                  <div>
-                    <label className="text-[10px] font-mono font-bold text-slate-400 uppercase tracking-wider block mb-1">
-                      CIRCUIT LAPS
-                    </label>
-                    <select
-                      value={lapCount}
-                      onChange={e => setLapCount(Number(e.target.value))}
-                      className="w-full bg-[#081220] border border-cyan-500/30 rounded-xl px-2.5 py-1.5 text-xs text-white font-mono focus:border-cyan-400 focus:outline-none"
-                    >
-                      <option value="1">1 LAP (SPRINT)</option>
-                      <option value="2">2 LAPS (STANDARD)</option>
-                      <option value="3">3 LAPS (CHAMPIONSHIP)</option>
-                      <option value="5">5 LAPS (ENDURANCE)</option>
-                    </select>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-[10px] font-mono font-bold text-slate-400 uppercase tracking-wider block mb-1">
+                        DIFFICULTY
+                      </label>
+                      <select
+                        value={difficulty}
+                        onChange={e => setDifficulty(e.target.value as AIDifficulty)}
+                        className="w-full min-h-[38px] bg-[#040a18] border border-cyan-500/35 vr-cut-sm px-2.5 py-1.5 text-xs text-white font-mono focus:border-cyan-400 focus:outline-none"
+                      >
+                        <option value="RECRUIT">RECRUIT</option>
+                        <option value="STANDARD">STANDARD</option>
+                        <option value="ACE">ACE</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-mono font-bold text-slate-400 uppercase tracking-wider block mb-1">
+                        CIRCUIT LAPS
+                      </label>
+                      <select
+                        value={lapCount}
+                        onChange={e => setLapCount(Number(e.target.value))}
+                        className="w-full min-h-[38px] bg-[#040a18] border border-cyan-500/35 vr-cut-sm px-2.5 py-1.5 text-xs text-white font-mono focus:border-cyan-400 focus:outline-none"
+                      >
+                        <option value="1">1 LAP (SPRINT)</option>
+                        <option value="2">2 LAPS (STANDARD)</option>
+                        <option value="3">3 LAPS (CHAMPIONSHIP)</option>
+                        <option value="5">5 LAPS (ENDURANCE)</option>
+                      </select>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
 
-            {/* Launch Button */}
-            <div className="mt-4 pt-3 border-t border-slate-800">
-              <button
-                onClick={() => handleLaunch()}
-                className={`w-full py-2.5 px-4 rounded-xl font-ui font-black uppercase tracking-wider text-xs flex items-center justify-center gap-2 transition-all ${
-                  activeDef.isBlackHole
-                    ? 'bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white shadow-[0_0_20px_rgba(168,85,247,0.4)]'
-                    : 'bg-cyan-500 hover:bg-cyan-400 text-slate-950 shadow-[0_0_20px_rgba(0,240,255,0.35)]'
-                }`}
-              >
-                <Play className="w-3.5 h-3.5 fill-current" />
-                <span>LAUNCH {activeDef.title.toUpperCase()}</span>
-              </button>
+              <div className="mt-4 pt-3 border-t border-cyan-500/15">
+                <button
+                  onClick={() => handleLaunch()}
+                  className={`w-full min-h-[44px] py-2.5 px-4 vr-cut-sm font-ui font-black uppercase tracking-wider text-xs flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
+                    activeDef.isBlackHole
+                      ? 'bg-gradient-to-r from-purple-500 to-indigo-500 hover:from-purple-400 hover:to-indigo-400 text-white'
+                      : 'bg-gradient-to-r from-cyan-400 to-sky-500 hover:from-cyan-300 hover:to-sky-400 text-[#020611]'
+                  }`}
+                >
+                  <Play className="w-4 h-4 fill-current shrink-0" />
+                  <span>LAUNCH {activeDef.title.toUpperCase()}</span>
+                </button>
+              </div>
             </div>
           </div>
-        </div>
         )}
+        </div>
       </div>
     </div>
   );
