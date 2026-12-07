@@ -559,8 +559,42 @@ export function saveLeaderboardEntry(entry: LeaderboardEntry) {
   }
 }
 
-import { PlayerProgression, MissionItem, AchievementItem } from '../types';
+import { PlayerProgression, MissionItem, AchievementItem, MatchHistoryEntry, ModeStatRecord } from '../types';
 import { DEFAULT_BEAM_CUSTOMIZATION, DEFAULT_BEAM_UPGRADES } from './beamSystem';
+
+export function xpRequiredForLevel(level: number): number {
+  const safeLevel = Math.max(1, Math.floor(level));
+  return 1000 + (safeLevel - 1) * 500;
+}
+
+export function getLevelProgress(level: number, xp: number): {
+  level: number;
+  currentXp: number;
+  requiredXp: number;
+  percent: number;
+} {
+  const safeLevel = Math.max(1, Math.floor(level || 1));
+  const req = xpRequiredForLevel(safeLevel);
+  const currentXp = Math.max(0, Math.min(req, Math.floor(xp || 0)));
+  const percent = req > 0 ? Math.min(100, Math.round((currentXp / req) * 100)) : 0;
+  return { level: safeLevel, currentXp, requiredXp: req, percent };
+}
+
+export function applyLevelAndXp(startLevel: number, startXp: number, gainedXp: number): {
+  level: number;
+  xp: number;
+  leveledUp: boolean;
+} {
+  let level = Math.max(1, Math.floor(startLevel || 1));
+  let xp = Math.max(0, Math.floor(startXp || 0)) + Math.max(0, Math.floor(gainedXp || 0));
+  let leveledUp = false;
+  while (xp >= xpRequiredForLevel(level) && level < 999) {
+    xp -= xpRequiredForLevel(level);
+    level += 1;
+    leveledUp = true;
+  }
+  return { level, xp, leveledUp };
+}
 
 export function generateDailyMissions(): MissionItem[] {
   return [
@@ -597,120 +631,457 @@ export function generateDailyMissions(): MissionItem[] {
 export const INITIAL_ACHIEVEMENTS_ITEMS: AchievementItem[] = [
   {
     id: 'ach_first_win',
-    title: 'PODIUM CHAMPION',
-    description: 'Claim 1st place in a Grand Prix or Solo AI circuit battle.',
+    title: 'Podium Champion',
+    description: 'Claim 1st place in a solo AI circuit or multiplayer race.',
     rewardCredits: 800,
     progress: 0,
     target: 1,
     unlocked: false,
+    unlockedAt: null,
+    rarity: 'COMMON',
+    category: 'RACING',
   },
   {
     id: 'ach_warp_velocity',
-    title: 'HYPER-WARP CRACK',
+    title: 'Hyper-Warp Crack',
     description: 'Break 320 KM/H top velocity using nitro boost.',
     rewardCredits: 1000,
     progress: 0,
     target: 1,
     unlocked: false,
+    unlockedAt: null,
+    rarity: 'RARE',
+    category: 'SPEED',
   },
   {
     id: 'ach_asteroid_destroyer',
-    title: 'ASTEROID ANNIHILATOR',
+    title: 'Asteroid Annihilator',
     description: 'Demolish 20 asteroids with your front-mounted destruction beam.',
     rewardCredits: 1200,
     progress: 0,
     target: 20,
     unlocked: false,
+    unlockedAt: null,
+    rarity: 'RARE',
+    category: 'COMBAT',
   },
   {
     id: 'ach_combo_supernova',
-    title: 'COMBO SUPERNOVA',
+    title: 'Combo Supernova',
     description: 'Trigger a 4x or higher Asteroid Shatter combo chain.',
     rewardCredits: 1500,
     progress: 0,
     target: 1,
     unlocked: false,
+    unlockedAt: null,
+    rarity: 'EPIC',
+    category: 'COMBAT',
   },
   {
     id: 'ach_fleet_admiral',
-    title: 'FLEET EXPANSION',
-    description: 'Unlock and tune 3 distinctive cosmic racing vessels.',
+    title: 'Fleet Expansion',
+    description: 'Own 3 or more distinct spacecraft classes in your hangar.',
     rewardCredits: 1500,
-    progress: 1,
+    progress: 2,
     target: 3,
     unlocked: false,
+    unlockedAt: null,
+    rarity: 'RARE',
+    category: 'HANGAR',
+  },
+  {
+    id: 'ach_black_hole',
+    title: 'Event Horizon Survivor',
+    description: 'Complete a Black Hole or Singularity Run sortie.',
+    rewardCredits: 2000,
+    progress: 0,
+    target: 1,
+    unlocked: false,
+    unlockedAt: null,
+    rarity: 'EPIC',
+    category: 'SINGULARITY',
+  },
+  {
+    id: 'ach_convoy_saviour',
+    title: 'Convoy Shield',
+    description: 'Successfully escort and save a fleet in Convoy Guardian.',
+    rewardCredits: 1800,
+    progress: 0,
+    target: 1,
+    unlocked: false,
+    unlockedAt: null,
+    rarity: 'EPIC',
+    category: 'COMBAT',
+  },
+  {
+    id: 'ach_juggernaut_slayer',
+    title: 'Dreadnought Breaker',
+    description: 'Achieve victory in a Juggernaut Space Combat battle.',
+    rewardCredits: 2200,
+    progress: 0,
+    target: 1,
+    unlocked: false,
+    unlockedAt: null,
+    rarity: 'LEGENDARY',
+    category: 'COMBAT',
+  },
+  {
+    id: 'ach_veteran_pilot',
+    title: 'Apex Veteran',
+    description: 'Complete 10 total matches across any Void-Rider mode.',
+    rewardCredits: 2500,
+    progress: 0,
+    target: 10,
+    unlocked: false,
+    unlockedAt: null,
+    rarity: 'LEGENDARY',
+    category: 'CAREER',
+  },
+  {
+    id: 'ach_untouchable',
+    title: 'Untouchable Ace',
+    description: 'Record 5 wins across competitive or AI races.',
+    rewardCredits: 2000,
+    progress: 0,
+    target: 5,
+    unlocked: false,
+    unlockedAt: null,
+    rarity: 'EPIC',
+    category: 'RACING',
   },
 ];
 
-export const progressionStorage = {
-  load(): PlayerProgression {
-    try {
-      const data = localStorage.getItem('void_rider_progression_v1');
-      if (data) {
-        const parsed = JSON.parse(data);
-        // If it had a random generated name, adapt to Aditya if pilot placeholder
-        if (parsed.playerName && parsed.playerName.startsWith('PILOT_')) {
-          parsed.playerName = 'Aditya';
-        }
-        if (!parsed.selectedShipId || parsed.selectedShipId === 'apex_phantom') {
-          parsed.selectedShipId = 'vortex_nemesis';
-        }
-        if (parsed.unlockedShipIds && !parsed.unlockedShipIds.includes('vortex_nemesis')) {
-          parsed.unlockedShipIds.push('vortex_nemesis');
-        }
-        if (!parsed.thrusterColor || parsed.thrusterColor === 'neon_cyan') {
-          parsed.thrusterColor = 'solar_gold';
-        }
-        parsed.beamCustomization = parsed.beamCustomization || { ...DEFAULT_BEAM_CUSTOMIZATION };
-        parsed.beamUpgrades = parsed.beamUpgrades || { ...DEFAULT_BEAM_UPGRADES };
-        parsed.stats = {
-          ...parsed.stats,
-          asteroidsDestroyed: parsed.stats?.asteroidsDestroyed || 0,
-          beamShotsFired: parsed.stats?.beamShotsFired || 0,
-          maxAsteroidCombo: parsed.stats?.maxAsteroidCombo || 0,
-        };
-        return parsed;
+let activeProgressionUserId: string | null = null;
+let progressionIsGuest = false;
+let progressionSaveHook: ((prog: PlayerProgression) => void) | null = null;
+
+function getScopedProgressionKey(): string {
+  return activeProgressionUserId
+    ? `void_rider_progression_v1:${activeProgressionUserId}`
+    : 'void_rider_progression_v1';
+}
+
+export function createDefaultProgression(playerName = 'Pilot'): PlayerProgression {
+  return {
+    playerName,
+    credits: 2400,
+    level: 1,
+    xp: 0,
+    selectedShipId: 'vortex_nemesis',
+    primaryColor: '#00f0ff',
+    secondaryColor: '#d000ff',
+    decal: 'none',
+    thrusterColor: 'solar_gold',
+    cockpitSkin: 'cyber_stealth',
+    beamCustomization: { ...DEFAULT_BEAM_CUSTOMIZATION },
+    beamUpgrades: { ...DEFAULT_BEAM_UPGRADES },
+    upgrades: {
+      engine: 0,
+      handling: 0,
+      boost: 0,
+      chassis: 0,
+    },
+    unlockedShipIds: ['apex_phantom', 'vortex_nemesis'],
+    dailyMissions: generateDailyMissions(),
+    achievements: INITIAL_ACHIEVEMENTS_ITEMS.map(a => ({ ...a })),
+    leaderboards: SEED_GLOBAL_LEADERBOARD,
+    modeStats: {},
+    matchHistory: [],
+    stats: {
+      racesCompleted: 0,
+      racesWon: 0,
+      matchesLost: 0,
+      playTimeSeconds: 0,
+      highestScore: 0,
+      bestRaceTimeMs: null,
+      eliminations: 0,
+      damageDealt: 0,
+      convoysSaved: 0,
+      juggernautsDefeated: 0,
+      topSpeedReached: 0,
+      totalDriftSeconds: 0,
+      asteroidsAvoided: 0,
+      asteroidsDestroyed: 0,
+      beamShotsFired: 0,
+      maxAsteroidCombo: 0,
+    },
+  };
+}
+
+export interface MatchOutcomeInput {
+  mode: string;
+  trackId: string;
+  shipId: string;
+  result: 'WIN' | 'LOSS' | 'FINISHED';
+  rank: number | null;
+  totalRacers: number;
+  score: number;
+  durationSec: number;
+  finishTimeMs: number | null;
+  creditsEarned: number;
+  xpEarned: number;
+  topSpeed?: number;
+  eliminations?: number;
+  damageDealt?: number;
+  asteroidsDestroyed?: number;
+  maxCombo?: number;
+  convoysSavedDelta?: number;
+  juggernautsDefeatedDelta?: number;
+  ownedShipsCount?: number;
+}
+
+export function applyMatchProgression(
+  prev: PlayerProgression,
+  outcome: MatchOutcomeInput
+): { updated: PlayerProgression; newlyUnlocked: AchievementItem[]; leveledUp: boolean } {
+  const now = Date.now();
+  const prevStats = prev.stats || ({} as PlayerProgression['stats']);
+  const dur = Math.max(0, Math.round(outcome.durationSec || 0));
+  const score = Math.max(0, Math.round(outcome.score || 0));
+  const creditsEarned = Math.max(0, Math.round(outcome.creditsEarned || 0));
+  const xpEarned = Math.max(0, Math.round(outcome.xpEarned || 0));
+
+  const nextRacesCompleted = (prevStats.racesCompleted || 0) + 1;
+  const nextRacesWon = (prevStats.racesWon || 0) + (outcome.result === 'WIN' ? 1 : 0);
+  const nextMatchesLost = (prevStats.matchesLost || 0) + (outcome.result === 'LOSS' ? 1 : 0);
+  const nextPlayTime = (prevStats.playTimeSeconds || 0) + dur;
+  const nextHighestScore = Math.max(prevStats.highestScore || 0, score);
+  const nextBestRaceTimeMs =
+    outcome.finishTimeMs && outcome.finishTimeMs > 0
+      ? prevStats.bestRaceTimeMs && prevStats.bestRaceTimeMs > 0
+        ? Math.min(prevStats.bestRaceTimeMs, outcome.finishTimeMs)
+        : outcome.finishTimeMs
+      : prevStats.bestRaceTimeMs ?? null;
+  const nextTopSpeed = Math.max(prevStats.topSpeedReached || 0, Math.round(outcome.topSpeed || 0));
+  const nextElims = (prevStats.eliminations || 0) + Math.max(0, Math.round(outcome.eliminations || 0));
+  const nextDamage = (prevStats.damageDealt || 0) + Math.max(0, Math.round(outcome.damageDealt || 0));
+  const nextConvoys = (prevStats.convoysSaved || 0) + Math.max(0, Math.round(outcome.convoysSavedDelta || 0));
+  const nextJuggernauts =
+    (prevStats.juggernautsDefeated || 0) + Math.max(0, Math.round(outcome.juggernautsDefeatedDelta || 0));
+  const nextAsteroidsDestroyed =
+    (prevStats.asteroidsDestroyed || 0) + Math.max(0, Math.round(outcome.asteroidsDestroyed || 0));
+  const nextMaxCombo = Math.max(prevStats.maxAsteroidCombo || 0, Math.round(outcome.maxCombo || 0));
+
+  const modeKey = (outcome.mode || 'STANDARD').toUpperCase();
+  const prevModeStats: Record<string, ModeStatRecord> = { ...(prev.modeStats || {}) };
+  const existingMode = prevModeStats[modeKey] || {
+    played: 0,
+    won: 0,
+    lost: 0,
+    bestScore: 0,
+    bestTimeMs: null,
+    totalTimeSec: 0,
+    lastPlayedAt: 0,
+  };
+  prevModeStats[modeKey] = {
+    played: existingMode.played + 1,
+    won: existingMode.won + (outcome.result === 'WIN' ? 1 : 0),
+    lost: existingMode.lost + (outcome.result === 'LOSS' ? 1 : 0),
+    bestScore: Math.max(existingMode.bestScore, score),
+    bestTimeMs:
+      outcome.finishTimeMs && outcome.finishTimeMs > 0
+        ? existingMode.bestTimeMs && existingMode.bestTimeMs > 0
+          ? Math.min(existingMode.bestTimeMs, outcome.finishTimeMs)
+          : outcome.finishTimeMs
+        : existingMode.bestTimeMs,
+    totalTimeSec: existingMode.totalTimeSec + dur,
+    lastPlayedAt: now,
+  };
+
+  const entry: MatchHistoryEntry = {
+    id: `m_${now}_${Math.floor(Math.random() * 10000)}`,
+    mode: modeKey,
+    trackId: outcome.trackId || 'circuit_alpha',
+    shipId: outcome.shipId || prev.selectedShipId,
+    result: outcome.result,
+    rank: outcome.rank,
+    totalRacers: Math.max(1, outcome.totalRacers || 1),
+    score,
+    durationSec: dur,
+    finishTimeMs: outcome.finishTimeMs,
+    creditsEarned,
+    xpEarned,
+    eliminations: Math.max(0, Math.round(outcome.eliminations || 0)),
+    timestamp: now,
+  };
+  const nextHistory = [entry, ...(Array.isArray(prev.matchHistory) ? prev.matchHistory : [])].slice(0, 50);
+
+  // Merge catalog achievements so newly added achievements appear seamlessly
+  const existingAchMap = new Map((prev.achievements || []).map(a => [a.id, a]));
+  const mergedAchs: AchievementItem[] = INITIAL_ACHIEVEMENTS_ITEMS.map(def => {
+    const saved = existingAchMap.get(def.id);
+    return saved ? { ...def, ...saved } : { ...def };
+  });
+
+  const ownedCount = Math.max(
+    outcome.ownedShipsCount || 0,
+    Array.isArray(prev.unlockedShipIds) ? prev.unlockedShipIds.length : 2
+  );
+  const newlyUnlocked: AchievementItem[] = [];
+  let bonusCredits = 0;
+
+  const updatedAchs = mergedAchs.map(ach => {
+    let progress = ach.progress;
+    if (ach.id === 'ach_first_win') {
+      progress = Math.min(ach.target, nextRacesWon);
+    } else if (ach.id === 'ach_warp_velocity') {
+      progress = nextTopSpeed >= 320 ? 1 : ach.progress;
+    } else if (ach.id === 'ach_asteroid_destroyer') {
+      progress = Math.min(ach.target, nextAsteroidsDestroyed);
+    } else if (ach.id === 'ach_combo_supernova') {
+      progress = nextMaxCombo >= 4 ? 1 : ach.progress;
+    } else if (ach.id === 'ach_fleet_admiral') {
+      progress = Math.min(ach.target, ownedCount);
+    } else if (ach.id === 'ach_black_hole') {
+      if ((modeKey === 'BLACK_HOLE' || modeKey === 'SINGULARITY_RUN') && outcome.result !== 'LOSS') {
+        progress = 1;
       }
-    } catch {}
+    } else if (ach.id === 'ach_convoy_saviour') {
+      progress = Math.min(ach.target, nextConvoys);
+    } else if (ach.id === 'ach_juggernaut_slayer') {
+      progress = Math.min(ach.target, nextJuggernauts);
+    } else if (ach.id === 'ach_veteran_pilot') {
+      progress = Math.min(ach.target, nextRacesCompleted);
+    } else if (ach.id === 'ach_untouchable') {
+      progress = Math.min(ach.target, nextRacesWon);
+    }
+
+    const shouldUnlock = ach.unlocked || progress >= ach.target;
+    if (shouldUnlock && !ach.unlocked) {
+      const unlockedItem: AchievementItem = {
+        ...ach,
+        progress: ach.target,
+        unlocked: true,
+        unlockedAt: now,
+      };
+      newlyUnlocked.push(unlockedItem);
+      bonusCredits += unlockedItem.rewardCredits || 0;
+      return unlockedItem;
+    }
+    return { ...ach, progress };
+  });
+
+  const levelState = applyLevelAndXp(prev.level, prev.xp, xpEarned);
+
+  const updated: PlayerProgression = {
+    ...prev,
+    credits: Math.max(0, (prev.credits || 0) + creditsEarned + bonusCredits),
+    level: levelState.level,
+    xp: levelState.xp,
+    achievements: updatedAchs,
+    modeStats: prevModeStats,
+    matchHistory: nextHistory,
+    stats: {
+      ...prevStats,
+      racesCompleted: nextRacesCompleted,
+      racesWon: nextRacesWon,
+      matchesLost: nextMatchesLost,
+      playTimeSeconds: nextPlayTime,
+      highestScore: nextHighestScore,
+      bestRaceTimeMs: nextBestRaceTimeMs,
+      eliminations: nextElims,
+      damageDealt: nextDamage,
+      convoysSaved: nextConvoys,
+      juggernautsDefeated: nextJuggernauts,
+      topSpeedReached: nextTopSpeed,
+      totalDriftSeconds: prevStats.totalDriftSeconds || 0,
+      asteroidsAvoided: prevStats.asteroidsAvoided || 0,
+      asteroidsDestroyed: nextAsteroidsDestroyed,
+      beamShotsFired: prevStats.beamShotsFired || 0,
+      maxAsteroidCombo: nextMaxCombo,
+    },
+  };
+
+  return { updated, newlyUnlocked, leveledUp: levelState.leveledUp };
+}
+
+export const progressionStorage = {
+  setUserScope(userId: string | null) {
+    activeProgressionUserId = userId;
+  },
+  setGuestMode(isGuest: boolean) {
+    progressionIsGuest = isGuest;
+  },
+  isGuestMode(): boolean {
+    return progressionIsGuest;
+  },
+  setSaveHook(hook: ((prog: PlayerProgression) => void) | null) {
+    progressionSaveHook = hook;
+  },
+  sanitize(parsed: any, fallbackName = 'Pilot'): PlayerProgression {
+    const base = createDefaultProgression(fallbackName);
+    if (!parsed || typeof parsed !== 'object') return base;
+    const unlocked = Array.isArray(parsed.unlockedShipIds) ? [...parsed.unlockedShipIds] : [...base.unlockedShipIds];
+    if (!unlocked.includes('vortex_nemesis')) unlocked.push('vortex_nemesis');
+    if (!unlocked.includes('apex_phantom')) unlocked.push('apex_phantom');
+
+    const savedAchMap = new Map(
+      (Array.isArray(parsed.achievements) ? parsed.achievements : []).map((a: any) => [a.id, a])
+    );
+    const mergedAchievements = base.achievements.map(def => {
+      const existing = savedAchMap.get(def.id) as AchievementItem | undefined;
+      return existing ? { ...def, ...existing } : def;
+    });
 
     return {
-      playerName: 'Aditya',
-      credits: 2400,
-      level: 1,
-      xp: 150,
-      selectedShipId: 'vortex_nemesis',
-      primaryColor: '#00f0ff',
-      secondaryColor: '#d000ff',
-      decal: 'none',
-      thrusterColor: 'solar_gold',
-      cockpitSkin: 'cyber_stealth',
-      beamCustomization: { ...DEFAULT_BEAM_CUSTOMIZATION },
-      beamUpgrades: { ...DEFAULT_BEAM_UPGRADES },
-      upgrades: {
-        engine: 0,
-        handling: 0,
-        boost: 0,
-        chassis: 0,
-      },
-      unlockedShipIds: ['apex_phantom', 'vortex_nemesis'],
-      dailyMissions: generateDailyMissions(),
-      achievements: INITIAL_ACHIEVEMENTS_ITEMS,
-      leaderboards: SEED_GLOBAL_LEADERBOARD,
+      ...base,
+      ...parsed,
+      playerName: typeof parsed.playerName === 'string' && parsed.playerName.trim() ? parsed.playerName.trim() : fallbackName,
+      credits: typeof parsed.credits === 'number' && parsed.credits >= 0 ? parsed.credits : base.credits,
+      level: typeof parsed.level === 'number' && parsed.level >= 1 ? parsed.level : 1,
+      xp: typeof parsed.xp === 'number' && parsed.xp >= 0 ? parsed.xp : 0,
+      selectedShipId: parsed.selectedShipId || 'vortex_nemesis',
+      thrusterColor: parsed.thrusterColor || 'solar_gold',
+      beamCustomization: parsed.beamCustomization || { ...DEFAULT_BEAM_CUSTOMIZATION },
+      beamUpgrades: parsed.beamUpgrades || { ...DEFAULT_BEAM_UPGRADES },
+      upgrades: { ...base.upgrades, ...(parsed.upgrades || {}) },
+      unlockedShipIds: unlocked,
+      dailyMissions: Array.isArray(parsed.dailyMissions) && parsed.dailyMissions.length > 0 ? parsed.dailyMissions : base.dailyMissions,
+      achievements: mergedAchievements,
+      leaderboards: Array.isArray(parsed.leaderboards) && parsed.leaderboards.length > 0 ? parsed.leaderboards : base.leaderboards,
+      modeStats: parsed.modeStats && typeof parsed.modeStats === 'object' ? parsed.modeStats : {},
+      matchHistory: Array.isArray(parsed.matchHistory) ? parsed.matchHistory.slice(0, 50) : [],
       stats: {
-        racesCompleted: 0,
-        racesWon: 0,
-        topSpeedReached: 0,
-        totalDriftSeconds: 0,
-        asteroidsAvoided: 0,
-        asteroidsDestroyed: 0,
-        beamShotsFired: 0,
-        maxAsteroidCombo: 0,
+        ...base.stats,
+        ...(parsed.stats || {}),
+        matchesLost: parsed.stats?.matchesLost || 0,
+        playTimeSeconds: parsed.stats?.playTimeSeconds || 0,
+        highestScore: parsed.stats?.highestScore || 0,
+        bestRaceTimeMs: parsed.stats?.bestRaceTimeMs ?? null,
+        eliminations: parsed.stats?.eliminations || 0,
+        damageDealt: parsed.stats?.damageDealt || 0,
+        convoysSaved: parsed.stats?.convoysSaved || 0,
+        juggernautsDefeated: parsed.stats?.juggernautsDefeated || 0,
+        asteroidsDestroyed: parsed.stats?.asteroidsDestroyed || 0,
+        beamShotsFired: parsed.stats?.beamShotsFired || 0,
+        maxAsteroidCombo: parsed.stats?.maxAsteroidCombo || 0,
       },
     };
   },
-  save(prog: PlayerProgression) {
+  load(fallbackName = 'Pilot'): PlayerProgression {
+    if (progressionIsGuest) {
+      return createDefaultProgression(fallbackName);
+    }
     try {
-      localStorage.setItem('void_rider_progression_v1', JSON.stringify(prog));
+      const data = localStorage.getItem(getScopedProgressionKey());
+      if (data) {
+        return this.sanitize(JSON.parse(data), fallbackName);
+      }
     } catch {}
+    return createDefaultProgression(fallbackName);
+  },
+  save(prog: PlayerProgression, skipRemoteHook = false) {
+    if (progressionIsGuest) {
+      // Guest sessions operate strictly in-memory and never save durable account progress
+      return;
+    }
+    try {
+      localStorage.setItem(getScopedProgressionKey(), JSON.stringify(prog));
+    } catch {}
+    if (!skipRemoteHook && progressionSaveHook) {
+      progressionSaveHook(prog);
+    }
   },
 };
+
+

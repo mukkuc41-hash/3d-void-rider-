@@ -31,6 +31,7 @@ import {
 import { sound } from '../game/audio';
 import { getShipConfig } from '../game/ships';
 import { ShowcaseBento } from './ShowcaseBento';
+import { AvatarBadge } from './profile/profileHelpers';
 
 interface MainMenuProps {
   playerName: string;
@@ -45,6 +46,12 @@ interface MainMenuProps {
   onOpenMissions: () => void;
   onOpenLeaderboards: () => void;
   onOpenProfile: () => void;
+  onOpenAccount?: () => void;
+  accountIsGuest?: boolean;
+  userAvatarUrl?: string;
+  playerUid?: string;
+  isOnline?: boolean;
+  showOnlineStatus?: boolean;
   onOpenSettings: () => void;
   onOpenSpaceHub?: () => void;
   onOpenStory?: () => void;
@@ -61,6 +68,7 @@ interface MainMenuProps {
   onOpenConvoyGuardian?: () => void;
   credits: number;
   playerLevel: number;
+  xp?: number;
   ping: number;
   isConnected: boolean;
   currentShipId?: string;
@@ -82,6 +90,12 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   onOpenMissions,
   onOpenLeaderboards,
   onOpenProfile,
+  onOpenAccount,
+  accountIsGuest = false,
+  userAvatarUrl,
+  playerUid,
+  isOnline = true,
+  showOnlineStatus = true,
   onOpenSettings,
   onOpenSpaceHub,
   onOpenStory,
@@ -98,6 +112,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   onOpenConvoyGuardian,
   credits,
   playerLevel,
+  xp = 0,
   currentShipId = 'vortex_nemesis',
   onStartGameMode,
   onPlayNormalRace,
@@ -191,10 +206,12 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               </div>
             </div>
 
-            {/* Pilot Info + Settings */}
+            {/* Pilot Info + Account Security + Settings */}
             <div className="flex items-center gap-2 shrink-0">
               <div className="hidden md:flex items-center gap-2.5 text-xs font-mono tabular-nums text-slate-300 mr-1">
-                <span className="text-cyan-300 font-semibold whitespace-nowrap">Level {playerLevel}</span>
+                <span className="text-cyan-300 font-semibold whitespace-nowrap">
+                  Level {playerLevel} <span className="text-slate-400">({xp.toLocaleString()} XP)</span>
+                </span>
                 <span aria-hidden="true" className="text-slate-600">·</span>
                 <span className="text-amber-300 font-semibold whitespace-nowrap">{credits.toLocaleString()} CR</span>
               </div>
@@ -204,13 +221,45 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   sound.playMenuClick();
                   onOpenProfile();
                 }}
-                className="vr-glass-tile rounded-xl min-h-[40px] px-3.5 py-1.5 flex items-center gap-2 text-left transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                className="vr-glass-tile rounded-xl min-h-[40px] pl-1.5 pr-3 py-1 flex items-center gap-2 text-left transition-all duration-150 hover:border-cyan-400/55 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                title={playerUid ? `Open Pilot Profile (${playerUid})` : 'Open Pilot Profile'}
+                aria-label="Open Pilot Profile"
               >
-                <User className="w-4 h-4 text-sky-300 shrink-0" />
-                <span className="text-xs font-sans font-semibold text-white whitespace-nowrap max-w-[110px] sm:max-w-[150px] truncate">
-                  {playerName}
-                </span>
+                <AvatarBadge
+                  avatarUrl={userAvatarUrl}
+                  username={playerName}
+                  size="xs"
+                  isOnline={isOnline}
+                  showOnlineDot={!accountIsGuest && showOnlineStatus}
+                />
+                <div className="min-w-0 leading-tight">
+                  <div className="text-xs font-sans font-semibold text-white whitespace-nowrap max-w-[100px] sm:max-w-[140px] truncate">
+                    {playerName}
+                  </div>
+                  {playerUid && (
+                    <div className="text-[10px] font-mono text-cyan-300/90 whitespace-nowrap leading-none mt-0.5">
+                      {accountIsGuest ? 'Guest ID' : playerUid}
+                    </div>
+                  )}
+                </div>
               </button>
+
+              {onOpenAccount && (
+                <button
+                  onClick={() => {
+                    sound.playMenuClick();
+                    onOpenAccount();
+                  }}
+                  className="vr-glass-tile rounded-xl min-h-[40px] px-3 py-1.5 flex items-center gap-1.5 text-xs font-sans font-semibold text-emerald-200 hover:text-white transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                  title="User Account, 256-Digit Key & Session Security"
+                  aria-label="Open Account and Session Security"
+                >
+                  <ShieldCheck className="w-4 h-4 text-emerald-300 shrink-0" />
+                  <span className="hidden sm:inline whitespace-nowrap">
+                    {accountIsGuest ? 'Guest Key' : 'Account'}
+                  </span>
+                </button>
+              )}
 
               <button
                 onClick={() => {
@@ -775,7 +824,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   </div>
                   <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-sky-400 to-cyan-300"
+                      className="h-full rounded-full bg-gradient-to-r from-sky-400 to-cyan-300 transition-all duration-500"
                       style={{ width: `${topSpeedStat}%` }}
                     />
                   </div>
@@ -788,7 +837,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   </div>
                   <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-teal-400 to-emerald-300"
+                      className="h-full rounded-full bg-gradient-to-r from-teal-400 to-emerald-300 transition-all duration-500"
                       style={{ width: `${handlingStat}%` }}
                     />
                   </div>
@@ -801,7 +850,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   </div>
                   <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-amber-400 to-orange-300"
+                      className="h-full rounded-full bg-gradient-to-r from-amber-400 to-orange-300 transition-all duration-500"
                       style={{ width: `${boostStat}%` }}
                     />
                   </div>

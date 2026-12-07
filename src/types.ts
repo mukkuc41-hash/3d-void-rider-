@@ -660,6 +660,8 @@ export interface MissionItem {
   claimed: boolean;
 }
 
+export type AchievementRarity = 'COMMON' | 'RARE' | 'EPIC' | 'LEGENDARY';
+
 export interface AchievementItem {
   id: string;
   title: string;
@@ -668,6 +670,36 @@ export interface AchievementItem {
   progress: number;
   target: number;
   unlocked: boolean;
+  unlockedAt?: number | null;
+  rarity?: AchievementRarity;
+  category?: string;
+}
+
+export interface ModeStatRecord {
+  played: number;
+  won: number;
+  lost: number;
+  bestScore: number;
+  bestTimeMs: number | null;
+  totalTimeSec: number;
+  lastPlayedAt: number;
+}
+
+export interface MatchHistoryEntry {
+  id: string;
+  mode: string;
+  trackId: string;
+  shipId: string;
+  result: 'WIN' | 'LOSS' | 'FINISHED';
+  rank: number | null;
+  totalRacers: number;
+  score: number;
+  durationSec: number;
+  finishTimeMs: number | null;
+  creditsEarned: number;
+  xpEarned: number;
+  eliminations: number;
+  timestamp: number;
 }
 
 export interface LeaderboardEntry {
@@ -700,9 +732,19 @@ export interface PlayerProgression {
   dailyMissions: MissionItem[];
   achievements: AchievementItem[];
   leaderboards: LeaderboardEntry[];
+  modeStats?: Record<string, ModeStatRecord>;
+  matchHistory?: MatchHistoryEntry[];
   stats: {
     racesCompleted: number;
     racesWon: number;
+    matchesLost?: number;
+    playTimeSeconds?: number;
+    highestScore?: number;
+    bestRaceTimeMs?: number | null;
+    eliminations?: number;
+    damageDealt?: number;
+    convoysSaved?: number;
+    juggernautsDefeated?: number;
     topSpeedReached: number;
     totalDriftSeconds: number;
     asteroidsAvoided: number;

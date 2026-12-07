@@ -29,6 +29,7 @@ interface SettingsModalProps {
   collisionConfig?: PlayerCollisionConfig;
   onUpdateCollisionConfig?: (config: Partial<PlayerCollisionConfig>) => void;
   initialTab?: SettingsTab;
+  onAudioSettingsChange?: (audio: { sfxVolume: number; musicVolume: number; isMuted: boolean }) => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -43,6 +44,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   collisionConfig,
   onUpdateCollisionConfig,
   initialTab = 'COSMIC_TELEMETRY',
+  onAudioSettingsChange,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [isEditingLayout, setIsEditingLayout] = useState<boolean>(false);
@@ -54,6 +56,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setActiveTab(initialTab);
+      setSfxVolume(Math.round(sound.sfxVolume * 100));
+      setMusicVolume(Math.round(sound.musicVolume * 100));
+      setIsMuted(sound.isMuted);
     }
   }, [isOpen, initialTab]);
 
@@ -62,17 +67,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleSfxChange = (val: number) => {
     setSfxVolume(val);
     sound.setSFXVolume(val / 100);
+    onAudioSettingsChange?.({ sfxVolume: val / 100, musicVolume: musicVolume / 100, isMuted });
   };
 
   const handleMusicChange = (val: number) => {
     setMusicVolume(val);
     sound.setMusicVolume(val / 100);
+    onAudioSettingsChange?.({ sfxVolume: sfxVolume / 100, musicVolume: val / 100, isMuted });
   };
 
   const handleToggleMute = () => {
     const next = !isMuted;
     setIsMuted(next);
     sound.toggleMute(next);
+    onAudioSettingsChange?.({ sfxVolume: sfxVolume / 100, musicVolume: musicVolume / 100, isMuted: next });
   };
 
   if (isEditingLayout) {

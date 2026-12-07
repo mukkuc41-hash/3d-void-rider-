@@ -395,6 +395,11 @@
 }
 
 /* Custom sleek avionics scrollbars for modals and consoles */
+.vr-scroll {
+  touch-action: pan-x pan-y;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
 .vr-scroll::-webkit-scrollbar {
   width: 6px;
   height: 6px;

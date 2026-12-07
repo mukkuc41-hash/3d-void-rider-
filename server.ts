@@ -12,12 +12,17 @@ import {
   RaceResult,
   CustomRoomSettings,
 } from './src/types';
+import { createAuthRouter } from './server/authRoutes';
+import { getDb } from './server/db';
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const app = express();
 const server = http.createServer(app);
 
-app.use(express.json());
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '2mb' }));
+getDb();
+app.use('/api', createAuthRouter());
 
 // In-memory room store
 const rooms = new Map<string, RoomState>();

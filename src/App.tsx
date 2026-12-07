@@ -4,9 +4,25 @@ import { networkClient } from './network/client';
 import { sound } from './game/audio';
 import {
   progressionStorage,
-  generateDailyMissions,
-  INITIAL_ACHIEVEMENTS,
+  createDefaultProgression,
+  applyMatchProgression,
+  MatchOutcomeInput,
 } from './game/progression';
+import { garagePersistence } from './game/garagePersistence';
+import {
+  authClient,
+  AuthUserPublic,
+  hasAcceptedCurrentPolicy,
+  POLICY_VERSION,
+  saveLocalPolicyAcceptance,
+  setOnUnauthorizedHandler,
+  UserProfileBundle,
+  UserSettingsPayload,
+} from './services/authClient';
+import { StartupScreen } from './components/auth/StartupScreen';
+import { PrivacyPolicyScreen } from './components/auth/PrivacyPolicyScreen';
+import { AuthScreen } from './components/auth/AuthScreen';
+import { AccountModal } from './components/auth/AccountModal';
 import {
   ActivePowerUp,
   AIRaceConfig,
@@ -56,6 +72,8 @@ import { SettingsModal } from './components/SettingsModal';
 import { MissionsModal } from './components/MissionsModal';
 import { LeaderboardsModal } from './components/LeaderboardsModal';
 import { ProfileModal } from './components/ProfileModal';
+import { AchievementToast } from './components/profile/AchievementToast';
+import type { AchievementItem } from './types';
 import { GameModeSelectModal } from './components/GameModeSelectModal';
 import { IntoUnknownModal } from './components/IntoUnknownModal';
 import { AIRaceModal } from './components/AIRaceModal';
@@ -114,14 +132,39 @@ export default function App() {
   const containerRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
 
+  // 4-Stage Entry Flow & User Account State
+  const [entryStage, setEntryStage] = useState<'STARTUP' | 'PRIVACY_POLICY' | 'AUTH' | 'GAME'>('STARTUP');
+  const [startupStatus, setStartupStatus] = useState<string>('Initializing Quantum Render Pipeline...');
+  const [startupProgress, setStartupProgress] = useState<number>(20);
+  const [startupReady, setStartupReady] = useState<boolean>(false);
+  const nextStageRef = useRef<'PRIVACY_POLICY' | 'AUTH' | 'GAME'>('PRIVACY_POLICY');
+  const [currentUser, setCurrentUser] = useState<AuthUserPublic | null>(null);
+  const currentUserRef = useRef<AuthUserPublic | null>(null);
+  const [policyIsRenewal, setPolicyIsRenewal] = useState<boolean>(false);
+  const [policyPrevVersion, setPolicyPrevVersion] = useState<string | null>(null);
+  const [isPolicyReviewOpen, setIsPolicyReviewOpen] = useState<boolean>(false);
+  const [isPolicySubmitting, setIsPolicySubmitting] = useState<boolean>(false);
+  const [isAccountModalOpen, setIsAccountModalOpen] = useState<boolean>(false);
+
   // App & Navigation State
   const [appState, setAppState] = useState<'MAIN_MENU' | 'GARAGE' | 'LOBBY' | 'RACING'>('MAIN_MENU');
   const [currentRoom, setCurrentRoom] = useState<RoomState | null>(null);
   const [gameMode, setGameMode] = useState<GameMode>('GRAND_PRIX');
   const [isAIRaceActive, setIsAIRaceActive] = useState<boolean>(false);
 
-  // Player Customization & Progression State
-  const [progression, setProgression] = useState(() => progressionStorage.load());
+  // Player Customization & Progression State (isolated per authenticated user)
+  const [progression, setProgression] = useState(() => createDefaultProgression('Pilot'));
+  const latestProgressionRef = useRef(progression);
+  const progressMetaRef = useRef<UserProfileBundle['progress']>({});
+  const settingsRef = useRef<UserSettingsPayload>({
+    cameraMode: 'CHASE_NEAR',
+    cameraShakeEnabled: true,
+    graphicsQuality: 'HIGH',
+    sfxVolume: 0.7,
+    musicVolume: 0.5,
+    isMuted: false,
+  });
+  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [currentShipId, setCurrentShipId] = useState(progression.selectedShipId);
   const [currentColor, setCurrentColor] = useState(progression.primaryColor);
   const [currentSecondaryColor, setCurrentSecondaryColor] = useState(progression.secondaryColor);
@@ -207,6 +250,30 @@ export default function App() {
   const [convoyVariant, setConvoyVariant] = useState<ConvoyVariant>('SAVIOUR');
   const [selectedConvoyShipId, setSelectedConvoyShipId] = useState<string>('saviour_aegis');
   const [isConvoyVictoryOpen, setIsConvoyVictoryOpen] = useState<boolean>(false);
+  const isConvoyVictoryOpenRef = useRef<boolean>(false);
+  const appStateRef = useRef<'MAIN_MENU' | 'GARAGE' | 'LOBBY' | 'RACING'>(appState);
+  const entryStageRef = useRef<'STARTUP' | 'PRIVACY_POLICY' | 'AUTH' | 'GAME'>(entryStage);
+  const isConvoyActiveRef = useRef<boolean>(isConvoyActive);
+  const isJuggernautVictoryOpenRef = useRef<boolean>(isJuggernautVictoryOpen);
+  const gameModeRef = useRef<GameMode>(gameMode);
+  const currentShipIdRef = useRef<string>(currentShipId);
+  const rankRef = useRef<number>(rank);
+  const totalPlayersRef = useRef<number>(totalPlayers);
+  const bestLapMsRef = useRef<number>(bestLapMs);
+  const matchStartMsRef = useRef<number>(Date.now());
+  const maxRaceSpeedRef = useRef<number>(0);
+  const [unlockedToasts, setUnlockedToasts] = useState<AchievementItem[]>([]);
+
+  appStateRef.current = appState;
+  entryStageRef.current = entryStage;
+  isConvoyActiveRef.current = isConvoyActive;
+  isConvoyVictoryOpenRef.current = isConvoyVictoryOpen;
+  isJuggernautVictoryOpenRef.current = isJuggernautVictoryOpen;
+  gameModeRef.current = gameMode;
+  currentShipIdRef.current = currentShipId;
+  rankRef.current = rank;
+  totalPlayersRef.current = totalPlayers;
+  bestLapMsRef.current = bestLapMs;
   const [spectatorTargetName, setSpectatorTargetName] = useState<string>('');
   const [damageZones, setDamageZones] = useState<ShipDamageZones>({
     frontHull: 0,
@@ -256,12 +323,238 @@ export default function App() {
   const keysPressed = useRef<{ [key: string]: boolean }>({});
   const isRightMouseDown = useRef<boolean>(false);
 
+  useEffect(() => {
+    latestProgressionRef.current = progression;
+  }, [progression]);
+
+  const pushAchievementToasts = (items: AchievementItem[]) => {
+    if (!items || items.length === 0) return;
+    const allowToasts = currentUserRef.current?.notificationPrefs?.achievements ?? true;
+    if (!allowToasts) return;
+    setUnlockedToasts(prev => [...prev, ...items]);
+    items.forEach(item => {
+      setTimeout(() => {
+        setUnlockedToasts(prev => prev.filter(x => x.id !== item.id));
+      }, 5500);
+    });
+  };
+
+  const recordMatchOutcome = (outcome: MatchOutcomeInput) => {
+    let unlockedNow: AchievementItem[] = [];
+    const ownedShipsCount = garagePersistence.getData().ownedShipIds.length;
+    setProgression(prev => {
+      const res = applyMatchProgression(prev, {
+        ...outcome,
+        ownedShipsCount,
+      });
+      unlockedNow = res.newlyUnlocked;
+      latestProgressionRef.current = res.updated;
+      progressionStorage.save(res.updated);
+      return res.updated;
+    });
+    if (unlockedNow.length > 0) {
+      pushAchievementToasts(unlockedNow);
+    }
+  };
+
+  const scheduleServerSync = () => {
+    if (!currentUserRef.current || currentUserRef.current.isGuest) return;
+    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = setTimeout(() => {
+      syncTimerRef.current = null;
+      if (!currentUserRef.current || currentUserRef.current.isGuest) return;
+      authClient
+        .saveProfileBundle({
+          progression: latestProgressionRef.current,
+          garage: garagePersistence.getData(),
+          settings: settingsRef.current,
+          progress: progressMetaRef.current,
+        })
+        .catch(() => {
+          // Non-fatal background sync error
+        });
+    }, 450);
+  };
+
+  const hydrateAuthenticatedUser = (user: AuthUserPublic, profileData: UserProfileBundle) => {
+    currentUserRef.current = user;
+    setCurrentUser(user);
+
+    progressionStorage.setGuestMode(user.isGuest);
+    progressionStorage.setUserScope(user.id);
+    garagePersistence.hydrateForUser(user.id, profileData.garage, user.username, user.isGuest);
+
+    const sanitizedProg = progressionStorage.sanitize(profileData.progression, user.username);
+    latestProgressionRef.current = sanitizedProg;
+    if (!user.isGuest) {
+      progressionStorage.save(sanitizedProg, true);
+    }
+    setProgression(sanitizedProg);
+    setCurrentShipId(sanitizedProg.selectedShipId);
+    setCurrentColor(sanitizedProg.primaryColor);
+    setCurrentSecondaryColor(sanitizedProg.secondaryColor);
+    setCurrentDecal(sanitizedProg.decal);
+    setCurrentThrusterColor(sanitizedProg.thrusterColor);
+    setCurrentCockpitSkin(sanitizedProg.cockpitSkin);
+    setCurrentUpgrades(sanitizedProg.upgrades);
+
+    progressMetaRef.current = profileData.progress || {};
+
+    const loadedSettings: UserSettingsPayload = {
+      cameraMode: profileData.settings?.cameraMode || 'CHASE_NEAR',
+      cameraShakeEnabled: profileData.settings?.cameraShakeEnabled ?? true,
+      graphicsQuality: profileData.settings?.graphicsQuality || 'HIGH',
+      sfxVolume: profileData.settings?.sfxVolume ?? 0.7,
+      musicVolume: profileData.settings?.musicVolume ?? 0.5,
+      isMuted: profileData.settings?.isMuted ?? false,
+      collisionConfig: profileData.settings?.collisionConfig,
+    };
+    settingsRef.current = loadedSettings;
+    setCameraMode(loadedSettings.cameraMode as CameraMode);
+    setCameraShakeEnabled(loadedSettings.cameraShakeEnabled);
+    setGraphicsQuality(loadedSettings.graphicsQuality as GraphicsQuality);
+    sound.setSFXVolume(loadedSettings.sfxVolume);
+    sound.setMusicVolume(loadedSettings.musicVolume);
+    sound.toggleMute(loadedSettings.isMuted);
+    if (loadedSettings.collisionConfig) {
+      setCollisionConfig(prev => (prev ? { ...prev, ...loadedSettings.collisionConfig } : loadedSettings.collisionConfig));
+    }
+
+    if (engineRef.current) {
+      engineRef.current.setPlayerShip(
+        sanitizedProg.selectedShipId,
+        sanitizedProg.primaryColor,
+        sanitizedProg.secondaryColor,
+        sanitizedProg.decal,
+        sanitizedProg.upgrades,
+        sanitizedProg.thrusterColor,
+        sanitizedProg.cockpitSkin
+      );
+      if (sanitizedProg.beamCustomization) {
+        engineRef.current.setBeamCustomization(sanitizedProg.beamCustomization);
+      }
+      if (sanitizedProg.beamUpgrades) {
+        engineRef.current.setBeamUpgrades(sanitizedProg.beamUpgrades);
+      }
+      engineRef.current.setCameraMode(loadedSettings.cameraMode as CameraMode);
+      engineRef.current.setCameraShakeEnabled(loadedSettings.cameraShakeEnabled);
+      engineRef.current.setGraphicsQuality(loadedSettings.graphicsQuality as GraphicsQuality);
+      if (loadedSettings.collisionConfig) {
+        engineRef.current.setCollisionConfig(loadedSettings.collisionConfig);
+      }
+    }
+  };
+
+  const handleLoggedOut = () => {
+    if (syncTimerRef.current) {
+      clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    currentUserRef.current = null;
+    setCurrentUser(null);
+    setIsAccountModalOpen(false);
+    setIsProfileOpen(false);
+    setIsSettingsOpen(false);
+    setIsMissionsOpen(false);
+    setIsLeaderboardsOpen(false);
+    setIsGameModesOpen(false);
+    setIsPauseOpen(false);
+    setIsAIRaceModalOpen(false);
+    setIsMultiplayerModalOpen(false);
+    setIsConvoyActive(false);
+    setIsJuggernautCombatActive(false);
+    if (engineRef.current) {
+      engineRef.current.stopRace();
+    }
+    progressionStorage.setGuestMode(false);
+    progressionStorage.setUserScope(null);
+    garagePersistence.resetForLoggedOut();
+    const freshDefault = createDefaultProgression('Pilot');
+    latestProgressionRef.current = freshDefault;
+    setProgression(freshDefault);
+    setCurrentShipId(freshDefault.selectedShipId);
+    setCurrentColor(freshDefault.primaryColor);
+    setCurrentSecondaryColor(freshDefault.secondaryColor);
+    setCurrentDecal(freshDefault.decal);
+    setCurrentThrusterColor(freshDefault.thrusterColor);
+    setCurrentCockpitSkin(freshDefault.cockpitSkin);
+    setCurrentUpgrades(freshDefault.upgrades);
+    setAppState('MAIN_MENU');
+    setEntryStage(hasAcceptedCurrentPolicy() ? 'AUTH' : 'PRIVACY_POLICY');
+  };
+
+  // 0. 4-Stage Startup Bootstrap + Profile Save Hooks
+  useEffect(() => {
+    progressionStorage.setSaveHook(() => scheduleServerSync());
+    garagePersistence.setSaveHook(() => scheduleServerSync());
+    setOnUnauthorizedHandler(() => {
+      if (currentUserRef.current) {
+        handleLoggedOut();
+      }
+    });
+
+    let cancelled = false;
+    (async () => {
+      try {
+        setStartupStatus(`Verifying Privacy Policy v${POLICY_VERSION}...`);
+        setStartupProgress(48);
+        const policyLocallyAccepted = hasAcceptedCurrentPolicy();
+
+        await new Promise(r => setTimeout(r, 320));
+        if (cancelled) return;
+
+        setStartupStatus('Checking 256-Digit Cryptographic Session...');
+        setStartupProgress(78);
+
+        const session = await authClient.checkSession().catch(() => ({
+          authenticated: false,
+          policyVersion: POLICY_VERSION,
+        }));
+        if (cancelled) return;
+
+        if (session.authenticated && 'user' in session && session.user && session.profileData) {
+          hydrateAuthenticatedUser(session.user, session.profileData);
+          if (session.user.needsPolicyRenewal || !policyLocallyAccepted) {
+            setPolicyIsRenewal(session.user.policyVersion !== null && session.user.needsPolicyRenewal);
+            setPolicyPrevVersion(session.user.policyVersion);
+            nextStageRef.current = 'PRIVACY_POLICY';
+          } else {
+            nextStageRef.current = 'GAME';
+          }
+        } else {
+          nextStageRef.current = policyLocallyAccepted ? 'AUTH' : 'PRIVACY_POLICY';
+        }
+
+        setStartupProgress(100);
+        setStartupStatus('Orbital Command Bridge Ready');
+        setStartupReady(true);
+      } catch {
+        if (!cancelled) {
+          nextStageRef.current = hasAcceptedCurrentPolicy() ? 'AUTH' : 'PRIVACY_POLICY';
+          setStartupProgress(100);
+          setStartupReady(true);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      progressionStorage.setSaveHook(null);
+      garagePersistence.setSaveHook(null);
+      setOnUnauthorizedHandler(null);
+      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+    };
+  }, []);
+
   // 1. Initialize GameEngine
   useEffect(() => {
     if (!containerRef.current) return;
 
     const engine = new GameEngine(containerRef.current, {
-      onSpeedUpdate: s => setSpeed(s),
+      onSpeedUpdate: s => {
+        setSpeed(s);
+        if (s > maxRaceSpeedRef.current) maxRaceSpeedRef.current = s;
+      },
       onBoostUpdate: b => setBoost(b),
       onLapUpdate: (lap, total) => {
         setCurrentLap(lap);
@@ -309,6 +602,24 @@ export default function App() {
         setGameOverStats(stats);
         setIsGameOverOpen(true);
         setAppState('MAIN_MENU');
+        const elapsedSec = Math.max(
+          Math.round(stats.survivalTime || stats.timeElapsed || 0),
+          Math.round((Date.now() - matchStartMsRef.current) / 1000)
+        );
+        recordMatchOutcome({
+          mode: gameModeRef.current || 'SURVIVAL',
+          trackId: engineRef.current?.trackId || 'circuit_alpha',
+          shipId: currentShipIdRef.current,
+          result: 'LOSS',
+          rank: rankRef.current || null,
+          totalRacers: totalPlayersRef.current || 1,
+          score: Math.round((stats.distance || 0) + (stats.creditsEarned || stats.creditsCollected || 0)),
+          durationSec: elapsedSec,
+          finishTimeMs: null,
+          creditsEarned: Math.max(0, Math.round(stats.creditsEarned || 0)),
+          xpEarned: 90,
+          topSpeed: Math.max(Math.round(stats.topSpeed || stats.maxSpeed || 0), Math.round(maxRaceSpeedRef.current)),
+        });
       },
       onWrongWayUpdate: wrong => setIsWrongWay(wrong),
       onShipDestroyed: (reason, sec) => {
@@ -457,6 +768,8 @@ export default function App() {
       setIsResultsOpen(false);
       setIsGameOverOpen(false);
       setIsPauseOpen(false);
+      matchStartMsRef.current = Date.now();
+      maxRaceSpeedRef.current = 0;
 
       if (engineRef.current) {
         const targetMode = resolveMultiplayerGameMode(room);
@@ -487,6 +800,7 @@ export default function App() {
     };
 
     networkClient.onRaceFinished = results => {
+      const trackPlayed = engineRef.current?.trackId || 'circuit_alpha';
       setResultsData(results);
       setIsResultsOpen(true);
       setAppState('MAIN_MENU');
@@ -496,21 +810,27 @@ export default function App() {
       const myResult = results.find(r => r.playerId === networkClient.playerId);
       const isWinner = results[0]?.playerId === networkClient.playerId;
       const prizeCredits = isWinner ? 450 : 200;
+      const xpEarned = isWinner ? 350 : 150;
       setEarnedCredits(prizeCredits);
 
-      setProgression(prev => {
-        const updated = {
-          ...prev,
-          credits: prev.credits + prizeCredits,
-          xp: prev.xp + (isWinner ? 350 : 150),
-          stats: {
-            ...prev.stats,
-            racesCompleted: prev.stats.racesCompleted + 1,
-            racesWon: prev.stats.racesWon + (isWinner ? 1 : 0),
-          },
-        };
-        progressionStorage.save(updated);
-        return updated;
+      const finishTimeMs = myResult?.totalTime || myResult?.finishTime || null;
+      const elapsedSec = Math.max(
+        finishTimeMs ? Math.round(finishTimeMs / 1000) : 0,
+        Math.round((Date.now() - matchStartMsRef.current) / 1000)
+      );
+      recordMatchOutcome({
+        mode: gameModeRef.current || 'MULTIPLAYER',
+        trackId: trackPlayed,
+        shipId: currentShipIdRef.current,
+        result: isWinner ? 'WIN' : 'FINISHED',
+        rank: myResult?.rank ?? null,
+        totalRacers: Math.max(1, results.length),
+        score: isWinner ? 1500 : 800,
+        durationSec: elapsedSec,
+        finishTimeMs,
+        creditsEarned: prizeCredits,
+        xpEarned,
+        topSpeed: Math.round(maxRaceSpeedRef.current),
       });
     };
 
@@ -519,6 +839,7 @@ export default function App() {
     }, 1500);
 
     const telemTimer = setInterval(() => {
+      if (entryStageRef.current !== 'GAME' || appStateRef.current !== 'RACING') return;
       setRadioTelemetry(cosmicRadio.getTelemetry());
       if (engineRef.current) {
         setTacticalTelemetry(engineRef.current.getTacticalTelemetry());
@@ -530,18 +851,27 @@ export default function App() {
         const combatTelem = engineRef.current.getJuggernautCombatTelemetry();
         if (combatTelem && combatTelem.isActive) {
           setJuggernautCombatTelemetry(combatTelem);
-          if (combatTelem.isMatchOver && combatTelem.finalStats && !isJuggernautVictoryOpen) {
+          if (combatTelem.isMatchOver && combatTelem.finalStats && !isJuggernautVictoryOpenRef.current) {
+            isJuggernautVictoryOpenRef.current = true;
             setIsJuggernautVictoryOpen(true);
-            const earnedCredits = combatTelem.finalStats.creditsEarned;
-            const earnedXp = combatTelem.finalStats.xpEarned;
-            setProgression(prev => {
-              const updated = {
-                ...prev,
-                credits: prev.credits + earnedCredits,
-                experience: (prev.experience || 0) + earnedXp,
-              };
-              progressionStorage.save(updated);
-              return updated;
+            const fStats = combatTelem.finalStats;
+            const wonJugg = Boolean(fStats.victory);
+            recordMatchOutcome({
+              mode: 'JUGGERNAUT_COMBAT',
+              trackId: 'void_rift',
+              shipId: currentShipIdRef.current,
+              result: wonJugg ? 'WIN' : 'LOSS',
+              rank: wonJugg ? 1 : 2,
+              totalRacers: 8,
+              score: Math.round((fStats.damageDealt || 0) + (fStats.eliminations || 0) * 250),
+              durationSec: Math.round(fStats.matchTimeElapsed || (Date.now() - matchStartMsRef.current) / 1000),
+              finishTimeMs: null,
+              creditsEarned: fStats.creditsEarned || 0,
+              xpEarned: fStats.xpEarned || 0,
+              eliminations: fStats.eliminations || 0,
+              damageDealt: Math.round(fStats.damageDealt || 0),
+              juggernautsDefeatedDelta: wonJugg ? 1 : 0,
+              topSpeed: Math.round(maxRaceSpeedRef.current),
             });
           }
         }
@@ -550,22 +880,31 @@ export default function App() {
         if (cTelem && cTelem.isActive && cTelem.missionState !== 'INITIALIZING' && cTelem.missionState !== 'DISPOSED') {
           setConvoyTelemetry(cTelem);
           if (
-            isConvoyActive &&
+            isConvoyActiveRef.current &&
             (cTelem.missionState === 'VICTORY' || cTelem.missionState === 'DEFEAT') &&
             cTelem.finalStats &&
-            !isConvoyVictoryOpen
+            !isConvoyVictoryOpenRef.current
           ) {
+            isConvoyVictoryOpenRef.current = true;
             setIsConvoyVictoryOpen(true);
-            const earnedCredits = cTelem.finalStats.creditsEarned;
-            const earnedXp = cTelem.finalStats.xpEarned;
-            setProgression((prev) => {
-              const updated = {
-                ...prev,
-                credits: prev.credits + earnedCredits,
-                experience: (prev.experience || 0) + earnedXp,
-              };
-              progressionStorage.save(updated);
-              return updated;
+            const cf = cTelem.finalStats;
+            const wonConvoy = cTelem.missionState === 'VICTORY';
+            recordMatchOutcome({
+              mode: 'CONVOY_GUARDIAN',
+              trackId: 'void_rift',
+              shipId: currentShipIdRef.current,
+              result: wonConvoy ? 'WIN' : 'LOSS',
+              rank: wonConvoy ? 1 : 2,
+              totalRacers: 4,
+              score: Math.round((cf.hostilesDestroyed || 0) * 200 + (cf.shipsSaved || 0) * 500),
+              durationSec: Math.round(cf.missionDurationSeconds || (Date.now() - matchStartMsRef.current) / 1000),
+              finishTimeMs: null,
+              creditsEarned: cf.creditsEarned || 0,
+              xpEarned: cf.xpEarned || 0,
+              eliminations: cf.hostilesDestroyed || 0,
+              damageDealt: Math.round(cf.damageDealt || 0),
+              convoysSavedDelta: wonConvoy ? 1 : 0,
+              topSpeed: Math.round(maxRaceSpeedRef.current),
             });
           }
         }
@@ -818,6 +1157,7 @@ export default function App() {
 
   // 4. Local AI Race Completion Handler
   const handleRaceFinishedLocally = (finalTime: number) => {
+    const trackPlayed = engineRef.current?.trackId || 'circuit_alpha';
     // Mode 21 — The Final Collapse Authoritative Results
     if (gameMode === 'BLACK_HOLE' && engineRef.current?.finalCollapseManager) {
       const stats = engineRef.current.finalCollapseManager.generateStats(
@@ -832,6 +1172,21 @@ export default function App() {
       setFinalCollapseStats(stats);
       setIsFinalCollapseResultsOpen(true);
       setAppState('MAIN_MENU');
+      const bhWon = Boolean(engineRef.current.finalCollapseEscapedRouteId);
+      recordMatchOutcome({
+        mode: 'BLACK_HOLE',
+        trackId: trackPlayed,
+        shipId: currentShipId,
+        result: bhWon ? 'WIN' : 'FINISHED',
+        rank: bhWon ? 1 : rank || 1,
+        totalRacers: totalPlayers || 1,
+        score: Math.round((engineRef.current.totalDistanceTraveled || 0) + (bhWon ? 1200 : 400)),
+        durationSec: Math.round((finalTime || Date.now() - matchStartMsRef.current) / 1000),
+        finishTimeMs: finalTime || null,
+        creditsEarned: bhWon ? 750 : 300,
+        xpEarned: bhWon ? 600 : 250,
+        topSpeed: Math.round(maxRaceSpeedRef.current),
+      });
       if (engineRef.current) {
         engineRef.current.stopRace();
       }
@@ -874,20 +1229,25 @@ export default function App() {
     }
 
     setEarnedCredits(prize);
+    const xpEarned = isWinner ? 400 : 200;
+    const elapsedSec = Math.max(
+      finalTime > 0 ? Math.round(finalTime / 1000) : 0,
+      Math.round((Date.now() - matchStartMsRef.current) / 1000)
+    );
 
-    setProgression(prev => {
-      const updated = {
-        ...prev,
-        credits: prev.credits + prize,
-        xp: prev.xp + (isWinner ? 400 : 200),
-        stats: {
-          ...prev.stats,
-          racesCompleted: prev.stats.racesCompleted + 1,
-          racesWon: prev.stats.racesWon + (isWinner ? 1 : 0),
-        },
-      };
-      progressionStorage.save(updated);
-      return updated;
+    recordMatchOutcome({
+      mode: gameMode || 'NEON_CIRCUIT',
+      trackId: trackPlayed,
+      shipId: currentShipId,
+      result: isWinner ? 'WIN' : 'FINISHED',
+      rank: rank || 1,
+      totalRacers: Math.max(1, all.length),
+      score: Math.round((isWinner ? 1500 : 900) + Math.max(0, 400 - elapsedSec)),
+      durationSec: elapsedSec,
+      finishTimeMs: finalTime > 0 ? finalTime : null,
+      creditsEarned: prize,
+      xpEarned,
+      topSpeed: Math.round(maxRaceSpeedRef.current),
     });
 
     if (engineRef.current) {
@@ -957,6 +1317,8 @@ export default function App() {
 
   const handleStartAIRace = (config: AIRaceConfig & { blackHoleSubmode?: string }) => {
     sound.playMenuClick();
+    matchStartMsRef.current = Date.now();
+    maxRaceSpeedRef.current = 0;
     setIsAIRaceModalOpen(false);
     setIsAIRaceActive(true);
     setAppState('RACING');
@@ -1018,6 +1380,8 @@ export default function App() {
   };
 
   const handleRestartRace = () => {
+    matchStartMsRef.current = Date.now();
+    maxRaceSpeedRef.current = 0;
     setIsPauseOpen(false);
     setIsGameOverOpen(false);
     setIsResultsOpen(false);
@@ -1033,6 +1397,8 @@ export default function App() {
 
   const handleStartJuggernautCombat = (config: JuggernautMatchConfig) => {
     sound.playMenuClick();
+    matchStartMsRef.current = Date.now();
+    maxRaceSpeedRef.current = 0;
     setIsJuggernautModalOpen(false);
     setIsJuggernautVictoryOpen(false);
     setIsJuggernautCombatActive(true);
@@ -1049,6 +1415,8 @@ export default function App() {
 
   const handleReplayJuggernaut = () => {
     sound.playMenuClick();
+    matchStartMsRef.current = Date.now();
+    maxRaceSpeedRef.current = 0;
     setIsJuggernautVictoryOpen(false);
     if (engineRef.current) {
       engineRef.current.resumeGame();
@@ -1077,6 +1445,8 @@ export default function App() {
 
   const handleStartConvoyGuardian = (variant: ConvoyVariant = 'SAVIOUR', shipId?: string, startRegionIndex: number = 0) => {
     sound.playMenuClick();
+    matchStartMsRef.current = Date.now();
+    maxRaceSpeedRef.current = 0;
     setIsConvoyModalOpen(false);
     setIsConvoyVictoryOpen(false);
     setConvoyTelemetry(null);
@@ -1280,7 +1650,7 @@ export default function App() {
     setProgression(prev => {
       const updated = {
         ...prev,
-        credits: prev.credits - cost,
+        credits: Math.max(0, prev.credits - cost),
         upgrades: updatedUpgrades,
       };
       progressionStorage.save(updated);
@@ -1312,7 +1682,7 @@ export default function App() {
     setProgression(prev => {
       const updated = {
         ...prev,
-        credits: prev.credits - cost,
+        credits: Math.max(0, prev.credits - cost),
         beamUpgrades: updatedBeamUpgrades,
       };
       progressionStorage.save(updated);
@@ -1328,8 +1698,10 @@ export default function App() {
     setProgression(prev => {
       const updated = {
         ...prev,
-        credits: prev.credits - cost,
-        unlockedShipIds: [...prev.unlockedShipIds, shipId],
+        credits: Math.max(0, prev.credits - cost),
+        unlockedShipIds: prev.unlockedShipIds.includes(shipId)
+          ? prev.unlockedShipIds
+          : [...prev.unlockedShipIds, shipId],
         selectedShipId: shipId,
       };
       progressionStorage.save(updated);
@@ -1351,8 +1723,8 @@ export default function App() {
       {/* 3D Three.js WebGL Canvas Stage */}
       <div ref={containerRef} className="absolute inset-0 w-full h-full" />
 
-      {/* Main Menu View */}
-      {appState === 'MAIN_MENU' && (
+      {/* Main Menu View (Unlocked in Stage 4) */}
+      {entryStage === 'GAME' && appState === 'MAIN_MENU' && (
         <MainMenu
           playerName={progression.playerName}
           onUpdatePlayerName={handleUpdateName}
@@ -1366,6 +1738,12 @@ export default function App() {
           onOpenMissions={() => setIsMissionsOpen(true)}
           onOpenLeaderboards={() => setIsLeaderboardsOpen(true)}
           onOpenProfile={() => setIsProfileOpen(true)}
+          onOpenAccount={() => setIsAccountModalOpen(true)}
+          accountIsGuest={currentUser?.isGuest ?? false}
+          userAvatarUrl={currentUser?.avatarUrl}
+          playerUid={currentUser?.playerUid}
+          isOnline={currentUser?.isOnline ?? true}
+          showOnlineStatus={currentUser?.showOnlineStatus ?? true}
           onOpenSettings={() => {
             setSettingsTab('COSMIC_TELEMETRY');
             setIsSettingsOpen(true);
@@ -1394,6 +1772,7 @@ export default function App() {
           onOpenConvoyGuardian={() => setIsConvoyModalOpen(true)}
           credits={progression.credits}
           playerLevel={progression.level}
+          xp={progression.xp}
           ping={ping}
           isConnected={isConnected}
           currentShipId={currentShipId}
@@ -1954,21 +2333,41 @@ export default function App() {
           onSelectCameraMode={m => {
             setCameraMode(m);
             engineRef.current?.setCameraMode(m);
+            settingsRef.current = { ...settingsRef.current, cameraMode: m };
+            scheduleServerSync();
           }}
           cameraShakeEnabled={cameraShakeEnabled}
           onToggleCameraShake={en => {
             setCameraShakeEnabled(en);
             engineRef.current?.setCameraShakeEnabled(en);
+            settingsRef.current = { ...settingsRef.current, cameraShakeEnabled: en };
+            scheduleServerSync();
           }}
           graphicsQuality={graphicsQuality}
           onSelectGraphicsQuality={q => {
             setGraphicsQuality(q);
             engineRef.current?.setGraphicsQuality(q);
+            settingsRef.current = { ...settingsRef.current, graphicsQuality: q };
+            scheduleServerSync();
           }}
           collisionConfig={collisionConfig}
           onUpdateCollisionConfig={cfg => {
-            setCollisionConfig(prev => (prev ? { ...prev, ...cfg } : prev));
+            setCollisionConfig(prev => {
+              const merged = prev ? { ...prev, ...cfg } : prev;
+              settingsRef.current = { ...settingsRef.current, collisionConfig: merged };
+              return merged;
+            });
             engineRef.current?.setCollisionConfig(cfg);
+            scheduleServerSync();
+          }}
+          onAudioSettingsChange={audio => {
+            settingsRef.current = {
+              ...settingsRef.current,
+              sfxVolume: audio.sfxVolume,
+              musicVolume: audio.musicVolume,
+              isMuted: audio.isMuted,
+            };
+            scheduleServerSync();
           }}
         />
       )}
@@ -2038,15 +2437,71 @@ export default function App() {
         />
       )}
 
-      {/* Pilot Profile Dossier Modal */}
+      {/* Pilot Profile Dashboard Modal */}
       {isProfileOpen && (
         <ProfileModal
           isOpen={isProfileOpen}
           onClose={() => setIsProfileOpen(false)}
+          user={currentUser}
           progression={progression}
-          onUpdateName={handleUpdateName}
+          onEquipShip={shipId => {
+            garagePersistence.equipShip(shipId);
+            handleSelectShip(shipId);
+          }}
+          onOpenGarage={() => setAppState('GARAGE')}
+          onUserIdentityUpdated={(updatedUser, profileData) => {
+            if (profileData) {
+              hydrateAuthenticatedUser(updatedUser, profileData);
+            } else {
+              currentUserRef.current = updatedUser;
+              setCurrentUser(updatedUser);
+              setProgression(prev => {
+                const next = { ...prev, playerName: updatedUser.username };
+                latestProgressionRef.current = next;
+                return next;
+              });
+            }
+          }}
+          onLoggedOut={handleLoggedOut}
+          onOpenSecurityVault={() => setIsAccountModalOpen(true)}
+          cameraMode={cameraMode}
+          onSelectCameraMode={m => {
+            setCameraMode(m);
+            engineRef.current?.setCameraMode(m);
+            settingsRef.current = { ...settingsRef.current, cameraMode: m };
+            scheduleServerSync();
+          }}
+          cameraShakeEnabled={cameraShakeEnabled}
+          onToggleCameraShake={en => {
+            setCameraShakeEnabled(en);
+            engineRef.current?.setCameraShakeEnabled(en);
+            settingsRef.current = { ...settingsRef.current, cameraShakeEnabled: en };
+            scheduleServerSync();
+          }}
+          graphicsQuality={graphicsQuality}
+          onSelectGraphicsQuality={q => {
+            setGraphicsQuality(q);
+            engineRef.current?.setGraphicsQuality(q);
+            settingsRef.current = { ...settingsRef.current, graphicsQuality: q };
+            scheduleServerSync();
+          }}
+          onAudioSettingsChange={audio => {
+            settingsRef.current = {
+              ...settingsRef.current,
+              sfxVolume: audio.sfxVolume,
+              musicVolume: audio.musicVolume,
+              isMuted: audio.isMuted,
+            };
+            scheduleServerSync();
+          }}
         />
       )}
+
+      {/* Achievement Unlock Toasts */}
+      <AchievementToast
+        achievements={unlockedToasts}
+        onDismiss={id => setUnlockedToasts(prev => prev.filter(x => x.id !== id))}
+      />
 
       {/* INTO UNKNOWN — seven frontier concepts, launched through existing gameplay foundations */}
       <IntoUnknownModal
@@ -2305,6 +2760,85 @@ export default function App() {
           onReplay={handleReplayConvoy}
           onReturnToMenu={handleReturnFromConvoy}
           onTriggerEmergencyEscape={handleTriggerEmergencyDrillFromModal}
+        />
+      )}
+
+      {/* Stage 1: Cinematic Startup Screen */}
+      {entryStage === 'STARTUP' && (
+        <StartupScreen
+          statusLabel={startupStatus}
+          progress={startupProgress}
+          isReadyToAdvance={startupReady}
+          onComplete={() => setEntryStage(nextStageRef.current)}
+        />
+      )}
+
+      {/* Stage 2: Privacy Policy & Terms Acceptance (initial or version-change renewal or review) */}
+      {(entryStage === 'PRIVACY_POLICY' || isPolicyReviewOpen) && (
+        <PrivacyPolicyScreen
+          isRenewal={policyIsRenewal}
+          previousAcceptedVersion={policyPrevVersion}
+          isSubmitting={isPolicySubmitting}
+          onAccept={async () => {
+            setIsPolicySubmitting(true);
+            try {
+              saveLocalPolicyAcceptance(POLICY_VERSION, Date.now());
+              if (currentUser) {
+                const res = await authClient.acceptPolicyOnServer();
+                setCurrentUser(res.user);
+                currentUserRef.current = res.user;
+              }
+              setPolicyIsRenewal(false);
+              if (isPolicyReviewOpen) {
+                setIsPolicyReviewOpen(false);
+              } else {
+                setEntryStage(currentUser ? 'GAME' : 'AUTH');
+              }
+            } catch {
+              setPolicyIsRenewal(false);
+              setIsPolicyReviewOpen(false);
+              if (!currentUserRef.current) {
+                setEntryStage('AUTH');
+              }
+            } finally {
+              setIsPolicySubmitting(false);
+            }
+          }}
+          onDecline={() => {
+            if (isPolicyReviewOpen && entryStage === 'GAME' && !policyIsRenewal) {
+              setIsPolicyReviewOpen(false);
+            }
+          }}
+        />
+      )}
+
+      {/* Stage 3: User-Specific Authentication Screen (No Firebase; 256-Digit Crypto + Password + Recovery) */}
+      {entryStage === 'AUTH' && !isPolicyReviewOpen && (
+        <AuthScreen
+          onAuthenticated={(user, profileData) => {
+            hydrateAuthenticatedUser(user, profileData);
+            setEntryStage('GAME');
+          }}
+          onOpenPrivacyPolicy={() => setIsPolicyReviewOpen(true)}
+        />
+      )}
+
+      {/* In-Game User Account, 256-Digit Key & Session Revocation Modal */}
+      {isAccountModalOpen && currentUser && (
+        <AccountModal
+          isOpen={isAccountModalOpen}
+          onClose={() => setIsAccountModalOpen(false)}
+          user={currentUser}
+          onUserUpdated={(updatedUser, profileData) => {
+            if (profileData) {
+              hydrateAuthenticatedUser(updatedUser, profileData);
+            } else {
+              currentUserRef.current = updatedUser;
+              setCurrentUser(updatedUser);
+            }
+          }}
+          onLoggedOut={handleLoggedOut}
+          onOpenPrivacyPolicy={() => setIsPolicyReviewOpen(true)}
         />
       )}
     </div>

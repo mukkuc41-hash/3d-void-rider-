@@ -70,33 +70,71 @@ const LEGACY_PROFILE_KEY = 'void_pilot_profile_v2';
 export class GaragePersistenceManager {
   private data: GarageSaveData;
   private listeners: (() => void)[] = [];
+  private activeUserId: string | null = null;
+  private isGuestSession: boolean = false;
+  private saveHook: ((data: GarageSaveData) => void) | null = null;
 
   constructor() {
-    this.data = this.loadOrMigrate();
+    this.data = this.createInitialGarageData('Pilot');
   }
 
-  private loadOrMigrate(): GarageSaveData {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        return this.validateAndSanitize(parsed);
-      }
-    } catch (e) {
-      console.warn('Error reading garage save:', e);
+  private getScopedStorageKey(): string {
+    return this.activeUserId ? `${STORAGE_KEY}:${this.activeUserId}` : STORAGE_KEY;
+  }
+
+  private getScopedLegacyKey(): string {
+    return this.activeUserId ? `${LEGACY_KEY_V1}:${this.activeUserId}` : LEGACY_KEY_V1;
+  }
+
+  public setGuestMode(isGuest: boolean) {
+    this.isGuestSession = isGuest;
+  }
+
+  public setSaveHook(hook: ((data: GarageSaveData) => void) | null) {
+    this.saveHook = hook;
+  }
+
+  public hydrateForUser(userId: string, serverGarage?: Partial<GarageSaveData> | null, pilotName = 'Pilot', isGuest = false): GarageSaveData {
+    this.activeUserId = userId;
+    this.isGuestSession = isGuest;
+    if (serverGarage && typeof serverGarage === 'object') {
+      this.data = this.validateAndSanitize({ ...serverGarage, pilotName: serverGarage.pilotName || pilotName }, pilotName);
+      if (!isGuest) this.saveDataDirect(this.data);
+      this.notify();
+      return this.data;
     }
 
-    // Attempt migration from legacy keys
-    return this.migrateFromLegacy();
+    if (!isGuest) {
+      try {
+        const saved = localStorage.getItem(this.getScopedStorageKey());
+        if (saved) {
+          this.data = this.validateAndSanitize(JSON.parse(saved), pilotName);
+          this.notify();
+          return this.data;
+        }
+      } catch (e) {
+        console.warn('Error reading scoped garage save:', e);
+      }
+    }
+
+    this.data = this.createInitialGarageData(pilotName);
+    if (!isGuest) this.saveDataDirect(this.data);
+    this.notify();
+    return this.data;
   }
 
-  private migrateFromLegacy(): GarageSaveData {
-    let credits = 3500;
-    let equippedShipId = 'VR-0002'; // Vortex Nemesis
+  public resetForLoggedOut() {
+    this.activeUserId = null;
+    this.isGuestSession = false;
+    this.data = this.createInitialGarageData('Pilot');
+    this.notify();
+  }
+
+  private createInitialGarageData(pilotName = 'Pilot'): GarageSaveData {
+    const credits = 3500;
+    const equippedShipId = 'VR-0002';
     const ownedShipIds = ['VR-0001', 'VR-0002', 'VR-0003'];
-    let pilotName = 'Aditya';
-    let pilotLevel = 1;
-    let upgrades: ExtendedGarageUpgrades = {
+    const upgrades: ExtendedGarageUpgrades = {
       engine: 0,
       handling: 0,
       boost: 0,
@@ -112,46 +150,6 @@ export class GaragePersistenceManager {
       driftLevel: 0,
       coolingLevel: 0,
     };
-    let beamCustomization: BeamCustomization = { ...DEFAULT_BEAM_CUSTOMIZATION };
-    let beamUpgrades: BeamUpgrades = { ...DEFAULT_BEAM_UPGRADES };
-
-    // Check v1 progression
-    try {
-      const legV1 = localStorage.getItem(LEGACY_KEY_V1);
-      if (legV1) {
-        const p = JSON.parse(legV1);
-        if (typeof p.credits === 'number' && p.credits >= 0) {
-          credits = Math.max(credits, p.credits);
-        }
-        if (p.playerName) pilotName = p.playerName;
-        if (p.level) pilotLevel = Math.max(1, p.level);
-        if (p.selectedShipId) {
-          equippedShipId = this.mapLegacyId(p.selectedShipId);
-        }
-        if (Array.isArray(p.unlockedShipIds)) {
-          p.unlockedShipIds.forEach((id: string) => {
-            const mapped = this.mapLegacyId(id);
-            if (!ownedShipIds.includes(mapped)) ownedShipIds.push(mapped);
-          });
-        }
-        if (p.upgrades) upgrades = { ...upgrades, ...p.upgrades };
-        if (p.beamCustomization) beamCustomization = { ...beamCustomization, ...p.beamCustomization };
-        if (p.beamUpgrades) beamUpgrades = { ...beamUpgrades, ...p.beamUpgrades };
-      }
-    } catch {}
-
-    // Check profile key
-    try {
-      const prof = localStorage.getItem(LEGACY_PROFILE_KEY);
-      if (prof) {
-        const pr = JSON.parse(prof);
-        if (typeof pr.credits === 'number' && pr.credits > credits) {
-          credits = pr.credits;
-        }
-        if (pr.callsign) pilotName = pr.callsign;
-      }
-    } catch {}
-
     const initialHistory: CreditTransaction[] = [
       {
         id: `tx_${Date.now()}_init`,
@@ -161,8 +159,7 @@ export class GaragePersistenceManager {
         balanceAfter: credits,
       },
     ];
-
-    const initial: GarageSaveData = {
+    return {
       version: 3,
       credits,
       creditHistory: initialHistory,
@@ -171,28 +168,14 @@ export class GaragePersistenceManager {
       favoriteShipIds: ['VR-0001', 'VR-0002'],
       shipCustomizations: {},
       upgrades,
-      beamCustomization,
-      beamUpgrades,
+      beamCustomization: { ...DEFAULT_BEAM_CUSTOMIZATION },
+      beamUpgrades: { ...DEFAULT_BEAM_UPGRADES },
       pilotName,
-      pilotLevel,
+      pilotLevel: 1,
     };
-
-    this.saveDataDirect(initial);
-    return initial;
   }
 
-  private mapLegacyId(id: string): string {
-    if (!id) return 'VR-0001';
-    if (id === 'apex_phantom') return 'VR-0001';
-    if (id === 'vortex_nemesis') return 'VR-0002';
-    if (id === 'solaris_stinger') return 'VR-0003';
-    if (id === 'void_valkyrie') return 'VR-0004';
-    if (id === 'titan_dreadnought') return 'VR-0005';
-    if (id.startsWith('VR-')) return id;
-    return 'VR-0001';
-  }
-
-  private validateAndSanitize(data: any): GarageSaveData {
+  private validateAndSanitize(data: any, fallbackPilotName = 'Pilot'): GarageSaveData {
     const owned = Array.isArray(data.ownedShipIds) ? [...data.ownedShipIds] : ['VR-0001', 'VR-0002'];
     if (!owned.includes('VR-0001')) owned.push('VR-0001');
     if (!owned.includes('VR-0002')) owned.push('VR-0002');
@@ -224,7 +207,7 @@ export class GaragePersistenceManager {
       },
       beamCustomization: data.beamCustomization || { ...DEFAULT_BEAM_CUSTOMIZATION },
       beamUpgrades: data.beamUpgrades || { ...DEFAULT_BEAM_UPGRADES },
-      pilotName: data.pilotName || 'Aditya',
+      pilotName: data.pilotName || fallbackPilotName,
       pilotLevel: Math.max(1, data.pilotLevel || 1),
     };
   }
@@ -234,26 +217,33 @@ export class GaragePersistenceManager {
   }
 
   public save() {
-    this.saveDataDirect(this.data);
-    this.syncToLegacy();
+    if (!this.isGuestSession) {
+      this.saveDataDirect(this.data);
+      this.syncToLegacy();
+      if (this.saveHook) {
+        this.saveHook(this.data);
+      }
+    }
     this.notify();
   }
 
   private saveDataDirect(data: GarageSaveData) {
+    if (this.isGuestSession) return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-      localStorage.setItem('void_pilot_credits', String(data.credits));
+      localStorage.setItem(this.getScopedStorageKey(), JSON.stringify(data));
     } catch (e) {
       console.warn('Failed to write garage storage:', e);
     }
   }
 
   /**
-   * Keep void_rider_progression_v1 synchronized so race gameplay and menus stay completely in sync!
+   * Keep user-scoped progression synchronized so race gameplay and menus stay in sync.
    */
   private syncToLegacy() {
+    if (this.isGuestSession) return;
     try {
-      const leg = localStorage.getItem(LEGACY_KEY_V1);
+      const key = this.getScopedLegacyKey();
+      const leg = localStorage.getItem(key);
       const parsed = leg ? JSON.parse(leg) : {};
       parsed.credits = this.data.credits;
       parsed.selectedShipId = this.data.equippedShipId;
@@ -261,7 +251,7 @@ export class GaragePersistenceManager {
       parsed.upgrades = this.data.upgrades;
       parsed.beamCustomization = this.data.beamCustomization;
       parsed.beamUpgrades = this.data.beamUpgrades;
-      localStorage.setItem(LEGACY_KEY_V1, JSON.stringify(parsed));
+      localStorage.setItem(key, JSON.stringify(parsed));
     } catch {}
   }
 
