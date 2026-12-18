@@ -27,6 +27,7 @@ import {
   Layers,
   Crosshair,
   Gauge,
+  Waves,
 } from 'lucide-react';
 import { sound } from '../game/audio';
 import { getShipConfig } from '../game/ships';
@@ -892,7 +893,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   More Like This
                 </h2>
                 <span className="text-[11px] font-sans text-slate-400">
-                  Aditya Studio <span aria-hidden="true" className="mx-1 text-slate-600">·</span> 2 Worlds
+                  Aditya Studio <span aria-hidden="true" className="mx-1 text-slate-600">·</span> 3 Worlds
                 </span>
               </div>
 
@@ -958,6 +959,35 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                     </div>
                   </div>
                   <ArrowUpRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-300 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                </a>
+
+                <a
+                  href="https://dam-disaster-2.ai.studio"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => sound.playMenuClick()}
+                  className="group relative flex w-full items-center justify-between gap-3 rounded-2xl vr-glass-tile p-3 text-left transition-all duration-150 hover:-translate-y-0.5 hover:border-sky-400/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                  aria-label="Dam Disaster 2 — Disaster Simulation"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-sky-400/35 bg-sky-500/15 text-sky-300"
+                      aria-hidden="true"
+                    >
+                      <Waves className="w-4.5 h-4.5" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-[13px] font-sans font-bold text-slate-100 group-hover:text-sky-200 transition-colors truncate">
+                        Dam Disaster 2
+                      </div>
+                      <div className="text-[11px] font-sans text-slate-400 truncate">
+                        <span className="text-sky-300 font-medium">Disaster Simulation</span>
+                        <span aria-hidden="true" className="mx-1 text-slate-600">·</span>
+                        <span className="font-mono text-[10px]">dam-disaster-2.ai.studio</span>
+                      </div>
+                    </div>
+                  </div>
+                  <ArrowUpRight className="w-4 h-4 text-slate-400 group-hover:text-sky-300 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
                 </a>
               </div>
             </section>
