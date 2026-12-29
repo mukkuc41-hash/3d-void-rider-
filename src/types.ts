@@ -253,6 +253,39 @@ export interface ShipUpgrades {
 
 export type UpgradeType = keyof ShipUpgrades;
 
+export interface LosingMenuStats {
+  experienceName: string;
+  submodeName?: string;
+  modeId: string;
+  category?: 'MAIN_MODE' | 'BLACK_HOLE_SUBMODE' | 'JUGGERNAUT' | 'CONVOY' | 'ADDITIONAL' | 'MULTIPLAYER';
+  difficulty?: string;
+  startingLives: number;
+  maxLives?: number;
+  livesConsumed: number;
+  remainingLives: number;
+  reason: string;
+  objectiveFailed?: boolean;
+  finalScore?: number;
+  sessionDurationSec: number;
+  distance?: number;
+  highestSpeed?: number;
+  finalRank?: number;
+  totalRacers?: number;
+  progressPercent?: number;
+  eliminations?: number;
+  damageDealt?: number;
+  creditsEarned?: number;
+  xpEarned?: number;
+  obstaclesAvoided?: number;
+  lossHistory?: {
+    id: string;
+    reason: string;
+    timestamp: number;
+    livesRemaining: number;
+    livesConsumed: number;
+  }[];
+}
+
 export interface RunStats {
   distance: number;
   creditsEarned?: number;
@@ -266,6 +299,28 @@ export interface RunStats {
   reason?: string;
   milestone?: string;
   isNewBestDistance?: boolean;
+  // Universal Limited Life System metadata
+  modeId?: string;
+  experienceName?: string;
+  submodeName?: string;
+  category?: 'MAIN_MODE' | 'BLACK_HOLE_SUBMODE' | 'JUGGERNAUT' | 'CONVOY' | 'ADDITIONAL' | 'MULTIPLAYER';
+  difficulty?: string;
+  startingLives?: number;
+  maxLives?: number;
+  livesConsumed?: number;
+  remainingLives?: number;
+  finalScore?: number;
+  finalRank?: number;
+  totalRacers?: number;
+  progressPercent?: number;
+  objectiveFailed?: boolean;
+  lossHistory?: {
+    id: string;
+    reason: string;
+    timestamp: number;
+    livesRemaining: number;
+    livesConsumed: number;
+  }[];
 }
 
 export type DynamicTrackEventType =
@@ -467,6 +522,11 @@ export interface PlayerRaceState {
   rank?: number;
   currentRouteId?: string | null;
   junctionId?: string | null;
+  lives?: number;
+  maxLives?: number;
+  startingLives?: number;
+  livesConsumed?: number;
+  isEliminated?: boolean;
 }
 
 export interface PlayerInfo {
@@ -485,6 +545,12 @@ export interface PlayerInfo {
   isSpectator?: boolean;
   team?: 'ALPHA' | 'OMEGA';
   ping: number;
+  lives?: number;
+  maxLives?: number;
+  startingLives?: number;
+  livesConsumed?: number;
+  isEliminated?: boolean;
+  eliminatedAt?: number;
   raceState?: PlayerRaceState;
 }
 
@@ -531,6 +597,7 @@ export type ClientMessageType =
   | 'LEAVE_ROOM'
   | 'USE_POWERUP'
   | 'DAMAGE_EVENT'
+  | 'LIFE_LOST'
   | 'UPDATE_SETTINGS'
   | 'SET_TEAM'
   | 'SET_ROLE'
@@ -559,6 +626,8 @@ export interface ClientMessage {
   targetId?: string;
   shieldDmg?: number;
   hullDmg?: number;
+  eventId?: string;
+  reason?: string;
   timestamp?: number;
 }
 
@@ -570,6 +639,8 @@ export type ServerMessageType =
   | 'RACE_STARTED'
   | 'RACE_STATE_SYNC'
   | 'POWERUP_EVENT'
+  | 'PLAYER_LIFE_UPDATED'
+  | 'PLAYER_ELIMINATED'
   | 'PLAYER_FINISHED'
   | 'RACE_FINISHED'
   | 'ERROR'
@@ -585,6 +656,15 @@ export interface ServerMessage {
   message?: string;
   powerUpType?: PowerUpType;
   targetPlayerId?: string;
+  eventId?: string;
+  reason?: string;
+  lifeState?: {
+    lives: number;
+    maxLives: number;
+    startingLives: number;
+    livesConsumed: number;
+    isEliminated: boolean;
+  };
   timestamp?: number;
 }
 

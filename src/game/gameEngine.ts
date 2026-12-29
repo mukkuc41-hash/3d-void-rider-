@@ -120,6 +120,8 @@ import { juggernautCombatManager } from './juggernaut/juggernautCombatManager';
 import { JuggernautMatchConfig, JuggernautCombatTelemetry } from './juggernaut/juggernautTypes';
 import { convoyDirector } from './convoy/convoyDirector';
 import { ConvoyTelemetry } from './convoy/convoyTypes';
+import { lifeSystem, LifeTelemetry, MultiplayerLifeSyncPayload } from './lifeSystem';
+import type { LosingMenuStats } from '../types';
 import {
   TacticalModuleType,
   TacticalModuleTelemetry,
@@ -222,6 +224,8 @@ export interface GameEngineCallbacks {
   onCosmicBiomeUpdate?: (biome: CosmicBiomeDefinition) => void;
   onActiveRouteBranchUpdate?: (routeName: string) => void;
   onCoreTemperatureUpdate?: (tempCelsius: number) => void;
+  onLifeTelemetry?: (telemetry: LifeTelemetry) => void;
+  onPlayerEliminated?: (stats: LosingMenuStats) => void;
 }
 
 // Preallocated math objects for zero-allocation GC-free render loop
@@ -2183,6 +2187,11 @@ export class GameEngine {
       this.playerShipGroup.visible = true;
     }
 
+    // Initialize Universal Limited Life System for this experience (preserves active session if already reset)
+    const { modeId, submodeId } = this.resolveCurrentLifeIdentity();
+    lifeSystem.initSession(modeId, submodeId);
+    this.emitLifeTelemetry();
+
     sound.startEngine();
     sound.startCosmicMusic();
   }
@@ -2411,6 +2420,8 @@ export class GameEngine {
     }
     sound.stopEngine();
     sound.stopCosmicMusic();
+    lifeSystem.stopSession();
+    this.emitLifeTelemetry();
   }
 
   private updatePhysics(dt: number) {
@@ -2435,7 +2446,13 @@ export class GameEngine {
     }
 
     if (this.isDestroyed) {
+      if (lifeSystem.isEliminated()) {
+        this.respawnTimer = 0;
+        return;
+      }
       this.respawnTimer -= dt;
+      lifeSystem.tickRespawn(dt);
+      this.emitLifeTelemetry();
       if (this.respawnTimer <= 0) {
         this.respawnPlayerShip();
       }
@@ -6527,7 +6544,29 @@ export class GameEngine {
         this.finalCollapseManager.triggerFailure('CRITICAL_HULL_BREACH', false, this.playerShipGroup?.position);
       }
     }
-    this.respawnTimer = 1.8;
+
+    // Ensure life session is initialized if destruction occurred in an unusual entry path
+    if (!lifeSystem.isActive()) {
+      const { modeId, submodeId } = this.resolveCurrentLifeIdentity();
+      lifeSystem.initSession(modeId, submodeId);
+    }
+
+    const lifeEventId = `race-${this.activeGameMode}-${this.modeManager.blackHoleSubmode || 0}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const lifeRes = lifeSystem.deductLife(reason, lifeEventId);
+
+    // Prevent duplicate deduction from a single destruction event / animation
+    if (!lifeRes.deducted && !lifeRes.eliminated) {
+      return;
+    }
+
+    // Notify authoritative multiplayer server when racing in a networked room
+    if (!this.isAIRaceActive && networkClient.roomId) {
+      networkClient.sendLifeLost(lifeEventId, reason);
+    }
+
+    this.emitLifeTelemetry();
+
+    const cfg = lifeSystem.getConfig();
     this.currentSpeed = 0;
     this.isBoosting = false;
     this.isDrifting = false;
@@ -6548,13 +6587,32 @@ export class GameEngine {
       this.playerShipGroup.visible = false;
     }
 
-    this.callbacks.onShipDestroyed?.(reason, 1.8);
     this.callbacks.onSpeedUpdate(0);
+
+    // ZERO LIVES LEFT -> Permanent elimination for this session (open Losing Menu)
+    if (lifeRes.eliminated || !lifeRes.respawnAllowed) {
+      this.respawnTimer = 0;
+      this.triggerGameOver(reason);
+      return;
+    }
+
+    const delaySec = Math.max(0.5, cfg.respawnDelaySec || 1.8);
+    this.respawnTimer = delaySec;
+    this.callbacks.onShipDestroyed?.(reason, delaySec);
   }
 
   public respawnPlayerShip() {
+    if (lifeSystem.isEliminated()) {
+      this.isDestroyed = true;
+      this.respawnTimer = 0;
+      return;
+    }
+
     this.isDestroyed = false;
     this.respawnTimer = 0;
+    const cfg = lifeSystem.getConfig();
+    lifeSystem.completeRespawn();
+    this.emitLifeTelemetry();
 
     const currentRoute = this.junctionManager?.playerRouteProgress?.activeRouteId || 'main_route';
     const recovery = this.track.trackManager?.respawnManager?.getSafeRecoveryPoint(this.splineT, currentRoute);
@@ -6580,7 +6638,7 @@ export class GameEngine {
 
     this.lateralOffset = 0;
     this.hullHealth = 100;
-    this.invulnerableTimer = 2.5;
+    this.invulnerableTimer = Math.max(1.5, cfg.invulnerabilitySec || 2.5);
     this.shipRoll = 0;
     this.playerCollisionAngularVelocity = 0;
     this.playerCollisionAngularDisplacement = 0;
@@ -6702,19 +6760,106 @@ export class GameEngine {
     return this.cameraMode;
   }
 
+  private resolveCurrentLifeIdentity(): { modeId: string; submodeId?: string | number } {
+    if (bossDreadnought?.isActive) {
+      return { modeId: 'BOSS_DREADNOUGHT' };
+    }
+    if (hyperspaceGauntlet?.isActive) {
+      return { modeId: 'HYPERSPACE_GAUNTLET' };
+    }
+    if (!this.isAIRaceActive && networkClient.roomId) {
+      return { modeId: 'MULTIPLAYER_RACE' };
+    }
+    if (this.activeGameMode === 'BLACK_HOLE') {
+      return { modeId: 'BLACK_HOLE', submodeId: this.modeManager.blackHoleSubmode || 10 };
+    }
+    return { modeId: this.activeGameMode || 'NEON_CIRCUIT' };
+  }
+
+  private emitLifeTelemetry(): void {
+    this.callbacks.onLifeTelemetry?.(lifeSystem.getTelemetry());
+  }
+
+  public getLifeTelemetry(): LifeTelemetry {
+    return lifeSystem.getTelemetry();
+  }
+
+  public syncMultiplayerLife(payload: MultiplayerLifeSyncPayload): void {
+    const snap = lifeSystem.syncFromServer(payload);
+    this.emitLifeTelemetry();
+    if (snap.isEliminated && this.isRacing) {
+      this.isDestroyed = true;
+      this.respawnTimer = 0;
+      this.triggerGameOver(payload.reason || 'ELIMINATED — ALL LIVES EXHAUSTED');
+    }
+  }
+
   public triggerGameOver(reason: string = 'HULL BREACHED') {
     this.isRacing = false;
+    this.isPaused = false;
+    this.isDestroyed = true;
+    this.respawnTimer = 0;
+    if (this.quantumCountdownClock) {
+      this.quantumCountdownClock.setPaused(true);
+    }
     sound.stopEngine();
     sound.playGameOver();
 
+    const lifeSnap = lifeSystem.getTelemetry();
+    const durationSec = Math.max(0, Math.floor((Date.now() - (this.raceStartTime || Date.now())) / 1000));
+    const totalRacers = 1 + (this.localAIRacers?.length || 0);
+    const totalProgressSteps = Math.max(1, this.totalLaps * (this.track?.checkpoints?.length || 16));
+    const completedSteps = (Math.max(1, this.currentLap) - 1) * (this.track?.checkpoints?.length || 16) + Math.max(0, this.nextCheckpointIdx - 1);
+    const progressPercent = Math.max(0, Math.min(100, Math.round((completedSteps / totalProgressSteps) * 100)));
+    const distance = Math.floor(this.totalDistanceTraveled);
+    const obstaclesAvoided = Math.max(0, Math.floor(distance / 40) - this.hitCount);
+    const finalScore = Math.round(distance * 0.5 + this.sessionCredits * 2 + obstaclesAvoided * 25);
+
     const stats: RunStats = {
-      distance: Math.floor(this.totalDistanceTraveled),
+      distance,
       creditsCollected: this.sessionCredits,
       topSpeed: this.maxSpeedReached,
-      survivalTime: Math.floor((Date.now() - this.raceStartTime) / 1000),
-      obstaclesAvoided: Math.max(0, Math.floor(this.totalDistanceTraveled / 40) - this.hitCount),
+      survivalTime: durationSec,
+      obstaclesAvoided,
       reason,
+      modeId: lifeSnap.modeId,
+      experienceName: lifeSnap.experienceName,
+      submodeName: lifeSnap.submodeName,
+      category: lifeSnap.category,
+      difficulty: this.activeDifficulty,
+      startingLives: lifeSnap.startingLives,
+      maxLives: lifeSnap.maximumLives,
+      livesConsumed: lifeSnap.livesConsumed,
+      remainingLives: lifeSnap.remainingLives,
+      finalScore,
+      totalRacers,
+      progressPercent,
+      objectiveFailed: lifeSnap.objectiveFailedWithoutLifeLoss,
+      lossHistory: lifeSnap.lossHistory,
     };
+
+    this.callbacks.onPlayerEliminated?.({
+      experienceName: lifeSnap.experienceName,
+      submodeName: lifeSnap.submodeName,
+      modeId: lifeSnap.modeId,
+      category: lifeSnap.category,
+      difficulty: this.activeDifficulty,
+      startingLives: lifeSnap.startingLives,
+      maxLives: lifeSnap.maximumLives,
+      livesConsumed: lifeSnap.livesConsumed,
+      remainingLives: lifeSnap.remainingLives,
+      reason,
+      objectiveFailed: lifeSnap.objectiveFailedWithoutLifeLoss,
+      finalScore,
+      sessionDurationSec: durationSec,
+      distance,
+      highestSpeed: Math.round(this.maxSpeedReached),
+      totalRacers,
+      progressPercent,
+      creditsEarned: this.sessionCredits,
+      obstaclesAvoided,
+      lossHistory: lifeSnap.lossHistory,
+    });
     this.callbacks.onGameOver?.(stats);
   }
 
@@ -8595,10 +8740,15 @@ export class GameEngine {
   public triggerBossBattle() {
     if (!this.playerShipGroup) return;
     bossDreadnought.activateBossEncounter(this.playerShipGroup.position);
+    lifeSystem.initSession('BOSS_DREADNOUGHT');
+    this.emitLifeTelemetry();
   }
 
   public endBossBattle() {
     bossDreadnought.deactivateBossEncounter();
+    const { modeId, submodeId } = this.resolveCurrentLifeIdentity();
+    lifeSystem.initSession(modeId, submodeId);
+    this.emitLifeTelemetry();
   }
 
   public startJuggernautMode(asJuggernaut: boolean = true) {
@@ -8683,6 +8833,86 @@ export class GameEngine {
     if (juggernautCombatManager.isActive) {
       juggernautCombatManager.setBoostingState(isBoosting);
     }
+  }
+
+  public setJuggernautReactorPreset(preset: 'BALANCED' | 'WEAPONS' | 'SHIELDS' | 'ENGINES') {
+    if (juggernautCombatManager.isActive) {
+      juggernautCombatManager.setPlayerReactorPreset(preset);
+    }
+  }
+
+  public triggerJuggernautTransform(targetStage?: number) {
+    if (juggernautCombatManager.isActive) {
+      juggernautCombatManager.triggerTransformation(targetStage);
+    }
+  }
+
+  public setJuggernautSpectatorMode(mode: 'NONE' | 'FREE' | 'FOLLOW_PLAYER' | 'FOLLOW_TITAN') {
+    if (juggernautCombatManager.isActive) {
+      juggernautCombatManager.setSpectatorMode(mode);
+    }
+  }
+
+  public setJuggernautReplayControls(ctrl: { playing?: boolean; seekSec?: number; speed?: number }) {
+    if (juggernautCombatManager.isActive) {
+      juggernautCombatManager.setReplayControls(ctrl);
+    }
+  }
+
+  public setJuggernautCameraMode(mode: 'THIRD_PERSON' | 'COCKPIT' | 'COMBAT' | 'CINEMATIC' | 'FREE' | 'SPECTATOR') {
+    if (juggernautCombatManager.isActive) juggernautCombatManager.setCameraMode(mode);
+  }
+
+  public adjustJuggernautCameraZoom(delta: number) {
+    if (juggernautCombatManager.isActive) juggernautCombatManager.adjustCameraZoom(delta);
+  }
+
+  public setJuggernautFlightAssist(mode: 'ASSISTED' | 'HYBRID' | 'MANUAL') {
+    if (juggernautCombatManager.isActive) juggernautCombatManager.setFlightAssistMode(mode);
+  }
+
+  public triggerJuggernautAutoLevel() {
+    if (juggernautCombatManager.isActive) juggernautCombatManager.triggerAutoLevel();
+  }
+
+  public setJuggernautPaused(paused: boolean) {
+    if (juggernautCombatManager.isActive) juggernautCombatManager.setPaused(paused);
+  }
+
+  public toggleJuggernautTargetLock() {
+    if (juggernautCombatManager.isActive) juggernautCombatManager.toggleTargetLock();
+  }
+
+  public cycleJuggernautTarget() {
+    if (juggernautCombatManager.isActive) juggernautCombatManager.cycleTarget();
+  }
+
+  public setJuggernautStrafeInput(x: number, y: number) {
+    if (juggernautCombatManager.isActive) juggernautCombatManager.setStrafeInput(x, y);
+  }
+
+  public setJuggernautRightStickLook(yaw: number, pitch: number) {
+    if (juggernautCombatManager.isActive) juggernautCombatManager.setRightStickLook(yaw, pitch);
+  }
+
+  public setJuggernautSecondaryFire(firing: boolean) {
+    if (juggernautCombatManager.isActive) juggernautCombatManager.setSecondaryFiringState(firing);
+  }
+
+  public setJuggernautDrift(drifting: boolean) {
+    if (juggernautCombatManager.isActive) juggernautCombatManager.setDriftState(drifting);
+  }
+
+  public triggerJuggernautClassAbility(slotIndex: number) {
+    if (juggernautCombatManager.isActive) juggernautCombatManager.triggerClassAbility(slotIndex);
+  }
+
+  public triggerJuggernautBarrelRoll(dir: -1 | 1 = 1) {
+    if (juggernautCombatManager.isActive) juggernautCombatManager.triggerBarrelRoll(dir);
+  }
+
+  public triggerJuggernautEvade() {
+    if (juggernautCombatManager.isActive) juggernautCombatManager.triggerEvade();
   }
 
   public stopJuggernautCombat() {

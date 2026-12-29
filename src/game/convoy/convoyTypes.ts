@@ -540,6 +540,9 @@ export interface ConvoyTelemetry {
   finalStats: ConvoyMissionResult | null;
   terminalTelemetry?: TerminalTelemetry;
 
+  // Limited Life System Telemetry
+  lifeTelemetry?: import('../lifeSystem').LifeTelemetry;
+
   // Divisions & Backup Call Telemetry (Lead Ship & Main Hunter Only)
   backupTelemetry?: {
     eligible: boolean;
@@ -563,6 +566,11 @@ export interface ConvoyMissionResult {
   timeElapsedSeconds: number;
   creditsEarned: number;
   xpEarned: number;
+  startingLives?: number;
+  maxLives?: number;
+  livesConsumed?: number;
+  remainingLives?: number;
+  objectiveFailedWithoutLifeLoss?: boolean;
 }
 
 export interface SaviourMissionState {

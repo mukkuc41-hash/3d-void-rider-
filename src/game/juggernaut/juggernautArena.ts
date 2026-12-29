@@ -1,19 +1,31 @@
 /**
- * VOID-RIDER 3D — JUGGERNAUT COMBAT ARENA: PHYSICAL CIRCULAR PLATFORM
- * 
- * A massive, physically solid, continuous 3D circular combat platform:
- * - Wide circular floor (radius 1450m) with a clearly visible flat upper surface (deckElevation = 0)
- * - Substantial vertical thickness (65m thick disk from y=0 to y=-65) with visible beveled side walls
- * - Detailed metallic armored surface with concentric floor sections, mechanical panel divisions,
- *   and embedded faction energy strips (Titan Crimson north, Swarm Cyan south)
- * - Distinct reinforced outer armor rim (radius 1380-1485m) with perimeter hazard chevrons and warning lights
- * - Multi-source PBR lighting with dramatic specular glints, shadows, and depth
- * - Real physical collision: ships fly freely in 3D above the deck, but cannot penetrate downwards
- *   through the solid platform; falling past the platform edge triggers edge warnings and recovery
- * - Clean open combat airspace: no scattered random cubes blocking starting positions
+ * VOID-RIDER 3D — 5 EXPANDABLE FULL-3D SPACE ARENAS (PHASE 11 & 20)
+ *
+ * Arenas: ORBITAL_WARZONE, ASTEROID_GRAVEYARD, TITAN_FOUNDRY, VOID_FRONTIER, COLOSSUS_ARENA
+ * Features:
+ * - InstancedMesh asteroids/stars for crisp 60fps & software WebGL compatibility
+ * - Moving orbital hazards & spinning foundry/gate structures
+ * - Destructible relay pylons with HP & explosion state
+ * - Interactive Repair Stations (heal hull/armor/components)
+ * - Temporary Protection Zones (damage shield domes triggered by dynamic events)
+ * - Automated Defensive Turrets firing warning/flak pulses
+ * - Real 3D obstacle collision detection (replaces old stub)
+ * - Clean resource disposal
  */
 import * as THREE from 'three';
 import { proceduralPBR } from '../rendering/ProceduralPBRTextures';
+import {
+  getArenaConfig,
+  JuggernautArenaConfig,
+  JuggernautArenaEventDef,
+  JuggernautArenaId,
+} from './juggernautVariants';
+import { disposeJuggernautObject } from './juggernautShipFactory';
+import {
+  createFresnelShieldMaterial,
+  createNebulaSkyDomeMaterial,
+  createPlanetAtmosphereMaterial,
+} from './juggernautVisuals';
 
 export interface ArenaObstacle {
   id: string;
@@ -21,8 +33,32 @@ export interface ArenaObstacle {
   radius: number;
   height: number;
   mesh: THREE.Object3D;
+  kind: 'STATIC' | 'MOVING' | 'DESTRUCTIBLE' | 'TURRET';
   isRotating?: boolean;
   rotationSpeed?: number;
+  orbitAngle?: number;
+  orbitRadius?: number;
+  orbitSpeed?: number;
+  hp?: number;
+  maxHp?: number;
+  destroyed?: boolean;
+  turretCooldown?: number;
+}
+
+export interface ArenaRepairStation {
+  id: string;
+  position: THREE.Vector3;
+  radius: number;
+  mesh: THREE.Group;
+  ringMesh: THREE.Mesh;
+}
+
+export interface ArenaProtectionZone {
+  id: string;
+  position: THREE.Vector3;
+  radius: number;
+  active: boolean;
+  mesh: THREE.Mesh;
 }
 
 export interface PlatformCollisionResult {
@@ -34,736 +70,802 @@ export interface PlatformCollisionResult {
   altitudeAboveDeck: number;
 }
 
+export interface ArenaEventState {
+  def: JuggernautArenaEventDef;
+  remainingSec: number;
+}
+
 export class JuggernautArena {
   public arenaGroup: THREE.Group;
-  
-  // Platform Dimensions
-  public readonly platformRadius: number = 1450;
+  public activeArenaId: JuggernautArenaId = 'ORBITAL_WARZONE';
+  public activeConfig: JuggernautArenaConfig = getArenaConfig('ORBITAL_WARZONE');
+
+  // Dimensions
+  public platformRadius: number = 1450;
   public readonly deckElevation: number = 0;
-  public readonly platformThickness: number = 65; // y=0 to y=-65
-  public readonly rimRadius: number = 1485;
-  
-  // Arena Boundaries
+  public readonly platformThickness: number = 65;
+  public rimRadius: number = 1485;
   public baseRadius: number = 1500;
   public currentRadius: number = 1500;
-  public minRadius: number = 800;
-  public maxVerticalLimit: number = 420;
-  public minFallLimit: number = -350;
+  public minRadius: number = 820;
+  public maxVerticalLimit: number = 460;
+  public minFallLimit: number = -320;
 
-  // Visual Meshes
-  private mainPlatformMesh: THREE.Mesh | null = null;
+  // Interactive world elements
+  public obstacles: ArenaObstacle[] = [];
+  public repairStations: ArenaRepairStation[] = [];
+  public protectionZones: ArenaProtectionZone[] = [];
+  public activeEvent: ArenaEventState | null = null;
+  private eventClock = 0;
+  private nextEventIndex = 0;
+
+  // Visuals
   private boundaryMesh: THREE.Mesh | null = null;
   private boundaryMaterial: THREE.MeshBasicMaterial | null = null;
-  private rimGlowRing: THREE.Mesh | null = null;
-  private rotatingParts: THREE.Group[] = [];
-  public obstacles: ArenaObstacle[] = [];
-
-  // Lighting
-  private keyLight: THREE.DirectionalLight | null = null;
-  private fillLight: THREE.DirectionalLight | null = null;
-  private titanLight: THREE.DirectionalLight | null = null;
-  private swarmLight: THREE.DirectionalLight | null = null;
-  private hemiLight: THREE.HemisphereLight | null = null;
-  private ambientLight: THREE.AmbientLight | null = null;
+  private rotatingParts: THREE.Object3D[] = [];
+  private instancedAsteroids: THREE.InstancedMesh | null = null;
+  private nebulaMat: THREE.ShaderMaterial | null = null;
+  private shieldZoneMats: THREE.ShaderMaterial[] = [];
+  private planetMesh: THREE.Mesh | null = null;
+  private planetCloudMesh: THREE.Mesh | null = null;
 
   constructor() {
     this.arenaGroup = new THREE.Group();
     this.arenaGroup.name = 'juggernaut_combat_arena';
   }
 
-  public buildArena(scene: THREE.Scene, mode: 'APEX_PREDATOR' | 'SWARM_HUNT') {
-    this.arenaGroup.clear();
-    this.rotatingParts = [];
-    this.obstacles = [];
+  public buildArena(
+    scene: THREE.Scene,
+    mode: 'APEX_PREDATOR' | 'SWARM_HUNT',
+    arenaId?: JuggernautArenaId,
+    isSoftwareGl = false
+  ) {
+    this.dispose();
+    const resolvedId: JuggernautArenaId =
+      arenaId ?? (mode === 'SWARM_HUNT' ? 'ASTEROID_GRAVEYARD' : 'ORBITAL_WARZONE');
+    this.activeArenaId = resolvedId;
+    this.activeConfig = getArenaConfig(resolvedId);
+
+    this.platformRadius = this.activeConfig.platformRadius;
+    this.rimRadius = this.platformRadius + 35;
+    this.baseRadius = this.platformRadius + 50;
     this.currentRadius = this.baseRadius;
+    this.maxVerticalLimit = this.activeConfig.maxAltitude;
+    this.minFallLimit = this.activeConfig.minAltitude;
+    this.eventClock = 0;
+    this.nextEventIndex = 0;
+    this.activeEvent = null;
 
-    // 1. High-Clarity Multi-Angle PBR Lighting (ensures deck, bevels & side walls are fully visible)
+    this.arenaGroup.clear();
+    this.obstacles = [];
+    this.repairStations = [];
+    this.protectionZones = [];
+    this.rotatingParts = [];
+    this.shieldZoneMats = [];
+    this.nebulaMat = null;
+    this.planetMesh = null;
+    this.planetCloudMesh = null;
+
+    scene.fog = new THREE.FogExp2(this.activeConfig.fogHex, this.activeConfig.fogDensity);
+
     this.buildLighting();
-
-    // 2. Massive, Physically Solid Circular Combat Platform (thick 3D disk, not a thin line)
-    this.buildSolidCircularPlatform();
-
-    // 3. Clear Visible Perimeter Forcefield & Outer Navigation Beacons
-    this.buildBoundaryAndBeacons();
-
-    // 4. Distant Spanning Megastructures (outside combat boundary at r=1750m)
-    this.buildDistantMegastructures();
-
-    // 5. Deep Space Celestial Horizon & Gas Giant Backdrop
-    this.buildCosmicBackdrop();
+    this.buildPlatformDeck();
+    this.buildBoundary();
+    this.buildArenaArchitecture(isSoftwareGl);
+    this.buildAsteroidsInstanced(isSoftwareGl);
+    this.buildDestructibles();
+    this.buildRepairStations();
+    this.buildProtectionZones();
+    this.buildDefensiveTurrets();
+    this.buildMovingHazards();
+    this.buildCosmicBackdrop(isSoftwareGl);
 
     scene.add(this.arenaGroup);
   }
 
-  /**
-   * 1. Multi-source PBR lighting engineered for tangible physical depth and surface metallics
-   */
   private buildLighting() {
-    // Ambient fill so shadows maintain visible mechanical detail
-    this.ambientLight = new THREE.AmbientLight(0x1e293b, 1.8);
-    this.arenaGroup.add(this.ambientLight);
+    const cfg = this.activeConfig;
+    // Balanced cinematic orbital lighting so PBR armor bevels, normal maps & rims pop cleanly
+    const ambient = new THREE.AmbientLight(0x1b2738, 1.05);
+    const hemi = new THREE.HemisphereLight(new THREE.Color(cfg.accentSecondaryHex), 0x060912, 1.15);
 
-    // Hemisphere light creating crisp sky-reflection vs dark-space contrast
-    this.hemiLight = new THREE.HemisphereLight(0x38bdf8, 0x090d16, 1.5);
-    this.arenaGroup.add(this.hemiLight);
+    const key = new THREE.DirectionalLight(0xfff4e0, 3.1);
+    key.position.set(820, 1450, 620);
+    key.castShadow = false; // Crisp software/hardware parity without heavy shadow maps
 
-    // Primary Solar Key Light from high azimuth: creates sharp glints and shadows on armored floor panels
-    this.keyLight = new THREE.DirectionalLight(0xfff7ed, 2.7);
-    this.keyLight.position.set(700, 1500, 500);
-    this.keyLight.castShadow = true;
-    this.keyLight.shadow.mapSize.set(1024, 1024);
-    this.keyLight.shadow.camera.near = 200;
-    this.keyLight.shadow.camera.far = 3200;
-    this.keyLight.shadow.camera.left = -1200;
-    this.keyLight.shadow.camera.right = 1200;
-    this.keyLight.shadow.camera.top = 1200;
-    this.keyLight.shadow.camera.bottom = -1200;
-    this.keyLight.shadow.bias = -0.0004;
-    this.keyLight.shadow.normalBias = 0.04;
-    this.arenaGroup.add(this.keyLight);
+    const fill = new THREE.DirectionalLight(new THREE.Color(cfg.accentSecondaryHex), 1.45);
+    fill.position.set(-980, 520, 860);
 
-    // Cool secondary fill light from opposite angle to reveal side wall thickness
-    this.fillLight = new THREE.DirectionalLight(0x1d4ed8, 1.4);
-    this.fillLight.position.set(-800, 400, -800);
-    this.arenaGroup.add(this.fillLight);
+    const rim = new THREE.DirectionalLight(new THREE.Color(cfg.accentPrimaryHex), 1.85);
+    rim.position.set(120, 460, -1350);
 
-    // Titan Faction Key Light (Intense Crimson/Amber from North Sector)
-    this.titanLight = new THREE.DirectionalLight(0xff2a4d, 2.2);
-    this.titanLight.position.set(0, 350, -1300);
-    this.arenaGroup.add(this.titanLight);
-
-    // Swarm Faction Key Light (Electric Cyan from South Sector)
-    this.swarmLight = new THREE.DirectionalLight(0x00f0ff, 2.0);
-    this.swarmLight.position.set(0, 350, 1300);
-    this.arenaGroup.add(this.swarmLight);
+    this.arenaGroup.add(ambient, hemi, key, fill, rim);
   }
 
-  /**
-   * 2. Build the physical solid 3D circular platform:
-   * - Continuous 3D solid cylinder (radius 1450m, thickness 65m)
-   * - Flat top surface at y = 0
-   * - Beveled outward side walls extending down to y = -65
-   * - Concentric floor plates, radial panel seams, embedded energy trenches
-   * - Reinforced heavy armor outer rim with hazard chevrons and glowing neon edge
-   * - Under-chassis structural I-beams and anti-gravity repulsor nacelles
-   */
-  private buildSolidCircularPlatform() {
-    const platformGroup = new THREE.Group();
-    platformGroup.name = 'solid_circular_platform';
-
-    // ----------------------------------------------------
-    // A. Main Solid Cylinder Body: radius 1450 top, 1480 bottom, height 65
-    // Centered at y = -32.5 so the top surface sits exactly at y = 0!
-    // ----------------------------------------------------
-    const deckTex = proceduralPBR.getHangarDeckTextures(14, 14);
-    const hullTex = proceduralPBR.getHullArmorTextures(8, 2);
-
-    const mainBodyGeo = new THREE.CylinderGeometry(
-      this.platformRadius,
-      this.rimRadius - 5,
-      this.platformThickness,
-      96,
-      4,
-      false
-    );
-    const mainBodyMat = new THREE.MeshStandardMaterial({
-      color: 0x162238,
-      map: deckTex.map,
-      normalMap: deckTex.normalMap,
-      normalScale: new THREE.Vector2(1.1, 1.1),
-      roughnessMap: deckTex.roughnessMap,
-      metalness: 0.88,
-      roughness: 0.55,
+  private buildPlatformDeck() {
+    const cfg = this.activeConfig;
+    const deckSet = proceduralPBR.getHangarDeckTextures(14, 14);
+    const deckMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(cfg.deckColorHex).multiplyScalar(1.35),
+      ...(deckSet.map ? { map: deckSet.map } : {}),
+      ...(deckSet.normalMap ? { normalMap: deckSet.normalMap, normalScale: new THREE.Vector2(1.4, 1.4) } : {}),
+      ...(deckSet.roughnessMap ? { roughnessMap: deckSet.roughnessMap } : {}),
+      metalness: 0.78,
+      roughness: 0.92,
       envMapIntensity: 1.3,
-      flatShading: false,
     });
-    this.mainPlatformMesh = new THREE.Mesh(mainBodyGeo, mainBodyMat);
-    this.mainPlatformMesh.position.set(0, -this.platformThickness / 2, 0);
-    this.mainPlatformMesh.receiveShadow = true;
-    platformGroup.add(this.mainPlatformMesh);
-
-    // ----------------------------------------------------
-    // B. Detailed Concentric Floor Sections on the Upper Deck (y = 0.2 to 1.5)
-    // ----------------------------------------------------
-
-    // 1. Central Reactor Core Hub (r = 0 to 280)
-    const centerHubGeo = new THREE.CylinderGeometry(280, 290, 2.0, 64);
-    const centerHubMat = new THREE.MeshStandardMaterial({
-      color: 0x24334d,
-      normalMap: hullTex.normalMap,
-      normalScale: new THREE.Vector2(0.9, 0.9),
-      roughnessMap: hullTex.roughnessMap,
-      metalnessMap: hullTex.metalnessMap,
-      metalness: 0.92,
-      roughness: 0.4,
-      envMapIntensity: 1.35,
-    });
-    const centerHub = new THREE.Mesh(centerHubGeo, centerHubMat);
-    centerHub.position.set(0, 1.0, 0);
-    centerHub.receiveShadow = true;
-    platformGroup.add(centerHub);
-
-    // Central Core Aperture Generator Ring
-    const apertureRingGeo = new THREE.TorusGeometry(120, 12, 16, 64);
-    const apertureRingMat = new THREE.MeshStandardMaterial({
-      color: 0x0f172a,
-      metalness: 0.95,
-      roughness: 0.15,
-      emissive: 0x0284c7,
-      emissiveIntensity: 0.6,
-    });
-    const apertureRing = new THREE.Mesh(apertureRingGeo, apertureRingMat);
-    apertureRing.rotation.x = Math.PI / 2;
-    apertureRing.position.set(0, 2.2, 0);
-    platformGroup.add(apertureRing);
-
-    // Central Pulsing Energy Core Disk
-    const coreDiskGeo = new THREE.CircleGeometry(110, 48);
-    const coreDiskMat = new THREE.MeshBasicMaterial({
-      color: 0x00f0ff,
-      transparent: true,
-      opacity: 0.65,
-      side: THREE.DoubleSide,
-    });
-    const coreDisk = new THREE.Mesh(coreDiskGeo, coreDiskMat);
-    coreDisk.rotation.x = Math.PI / 2;
-    coreDisk.position.set(0, 2.3, 0);
-    platformGroup.add(coreDisk);
-
-    // 2. Concentric Armor Floor Plates (r = 300 to 1350)
-    const plateBands = [
-      { rInner: 300, rOuter: 550, color: 0x111827, height: 0.4 },
-      { rInner: 570, rOuter: 880, color: 0x0f172a, height: 0.3 },
-      { rInner: 900, rOuter: 1180, color: 0x131d33, height: 0.3 },
-      { rInner: 1200, rOuter: 1380, color: 0x0e1626, height: 0.4 },
-    ];
-
-    plateBands.forEach((band) => {
-      const ringGeo = new THREE.RingGeometry(band.rInner, band.rOuter, 80, 2);
-      const ringMat = new THREE.MeshStandardMaterial({
-        color: band.color,
-        normalMap: deckTex.normalMap,
-        normalScale: new THREE.Vector2(0.8, 0.8),
-        roughnessMap: deckTex.roughnessMap,
-        metalness: 0.86,
-        roughness: 0.55,
-        side: THREE.DoubleSide,
-        envMapIntensity: 1.25,
-      });
-      const ring = new THREE.Mesh(ringGeo, ringMat);
-      ring.rotation.x = Math.PI / 2;
-      ring.position.set(0, band.height, 0);
-      ring.receiveShadow = true;
-      platformGroup.add(ring);
-    });
-
-    // 3. Embedded Glowing Energy Trenches (Concentric glowing rings)
-    const energyRings = [
-      { radius: 295, color: 0x38bdf8, width: 4 },
-      { radius: 560, color: 0x00e5ff, width: 5 },
-      { radius: 890, color: 0xf59e0b, width: 5 },
-      { radius: 1190, color: 0xef4444, width: 6 },
-    ];
-
-    energyRings.forEach((er) => {
-      const gGeo = new THREE.RingGeometry(er.radius - er.width / 2, er.radius + er.width / 2, 72);
-      const gMat = new THREE.MeshBasicMaterial({
-        color: er.color,
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0.75,
-      });
-      const gMesh = new THREE.Mesh(gGeo, gMat);
-      gMesh.rotation.x = Math.PI / 2;
-      gMesh.position.set(0, 0.5, 0);
-      platformGroup.add(gMesh);
-    });
-
-    // 4. Radial Mechanical Panel Divisions & Runway Seams (32 radial dividing strips)
-    for (let i = 0; i < 32; i++) {
-      const angle = (i / 32) * Math.PI * 2;
-      const isNorthTitan = Math.sin(angle) < 0; // Negative Z is North / Titan citadel
-      const seamGeo = new THREE.PlaneGeometry(3.5, 1080);
-      const seamMat = new THREE.MeshBasicMaterial({
-        color: isNorthTitan ? 0xff2244 : 0x00f0ff,
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0.55,
-      });
-      const seam = new THREE.Mesh(seamGeo, seamMat);
-      seam.rotation.x = Math.PI / 2;
-      seam.rotation.z = angle;
-      const midR = 840;
-      seam.position.set(Math.cos(angle) * midR, 0.6, Math.sin(angle) * midR);
-      platformGroup.add(seam);
-    }
-
-    // ----------------------------------------------------
-    // C. Reinforced Outer Armor Rim & Bullwark Collar (r = 1380 to 1485)
-    // ----------------------------------------------------
-
-    // Heavy Beveled Outer Collar Ring
-    const collarGeo = new THREE.CylinderGeometry(1485, 1495, 20, 96, 1, false);
-    const collarMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      metalness: 0.95,
-      roughness: 0.2,
-    });
-    const collarMesh = new THREE.Mesh(collarGeo, collarMat);
-    collarMesh.position.set(0, -10, 0);
-    platformGroup.add(collarMesh);
-
-    // Platform Outer Edge Caution Warning Strip (Bright neon amber/red border ring)
-    const edgeWarnGeo = new THREE.RingGeometry(this.platformRadius - 12, this.platformRadius, 96);
-    const edgeWarnMat = new THREE.MeshBasicMaterial({
-      color: 0xffaa00,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.85,
-    });
-    this.rimGlowRing = new THREE.Mesh(edgeWarnGeo, edgeWarnMat);
-    this.rimGlowRing.rotation.x = Math.PI / 2;
-    this.rimGlowRing.position.set(0, 0.7, 0);
-    platformGroup.add(this.rimGlowRing);
-
-    // 24 Heavy Structural Clamps / Armored Buttresses around the rim perimeter
-    for (let i = 0; i < 24; i++) {
-      const angle = (i / 24) * Math.PI * 2;
-      const clampGroup = new THREE.Group();
-      const clampX = Math.cos(angle) * (this.platformRadius + 8);
-      const clampZ = Math.sin(angle) * (this.platformRadius + 8);
-
-      clampGroup.position.set(clampX, -15, clampZ);
-      clampGroup.rotation.y = -angle;
-
-      // Heavy radial rib arm spanning down the vertical cliff
-      const ribGeo = new THREE.CylinderGeometry(12, 18, 55, 8);
-      const ribMat = new THREE.MeshStandardMaterial({
-        color: 0x0a0f1d,
-        metalness: 0.9,
-        roughness: 0.3,
-      });
-      const rib = new THREE.Mesh(ribGeo, ribMat);
-      clampGroup.add(rib);
-
-      // Warning Strobe Beacon on each outer rim buttress
-      const strobeGeo = new THREE.SphereGeometry(4, 8, 8);
-      const isTitanSector = clampZ < 0;
-      const strobeMat = new THREE.MeshBasicMaterial({
-        color: isTitanSector ? 0xff0044 : 0x00e5ff,
-      });
-      const strobe = new THREE.Mesh(strobeGeo, strobeMat);
-      strobe.position.set(0, 24, 0);
-      clampGroup.add(strobe);
-
-      platformGroup.add(clampGroup);
-    }
-
-    // ----------------------------------------------------
-    // D. Under-Chassis Structural Keels & Anti-Grav Thruster Nacelles
-    // Visible when looking down off the edge or flying low
-    // ----------------------------------------------------
-    for (let i = 0; i < 12; i++) {
-      const angle = (i / 12) * Math.PI * 2;
-      const keelGroup = new THREE.Group();
-      keelGroup.rotation.y = angle;
-
-      // Massive I-Beam truss beneath the platform deck
-      const trussGeo = new THREE.CylinderGeometry(8, 12, 600, 8);
-      const trussMat = new THREE.MeshStandardMaterial({
-        color: 0x090d16,
-        metalness: 0.9,
-        roughness: 0.4,
-      });
-      const truss = new THREE.Mesh(trussGeo, trussMat);
-      truss.rotation.z = Math.PI / 2;
-      truss.position.set(800, -85, 0);
-      keelGroup.add(truss);
-
-      // Anti-Gravity Ion Repulsor Nacelle
-      const thrusterGeo = new THREE.CylinderGeometry(25, 35, 30, 16);
-      const thrusterMat = new THREE.MeshStandardMaterial({
-        color: 0x111827,
-        metalness: 0.8,
-        roughness: 0.3,
-        emissive: 0x0284c7,
-        emissiveIntensity: 0.5,
-      });
-      const thruster = new THREE.Mesh(thrusterGeo, thrusterMat);
-      thruster.position.set(1100, -90, 0);
-      keelGroup.add(thruster);
-
-      platformGroup.add(keelGroup);
-    }
-
-    this.arenaGroup.add(platformGroup);
-  }
-
-  /**
-   * 3. Clear Visible Perimeter Forcefield & Outer Boundary Navigation Buoys
-   */
-  private buildBoundaryAndBeacons() {
-    // Clear forcefield boundary cylinder (radius 1500, height 840)
-    const boundGeo = new THREE.CylinderGeometry(
-      this.currentRadius,
-      this.currentRadius,
-      this.maxVerticalLimit * 2,
-      48,
-      2,
-      true
+    const deck = new THREE.Mesh(
+      new THREE.CylinderGeometry(this.platformRadius, this.platformRadius - 25, this.platformThickness, 64),
+      deckMat
     );
-    this.boundaryMaterial = new THREE.MeshBasicMaterial({
-      color: 0xef4444,
-      wireframe: true,
-      transparent: true,
-      opacity: 0.20,
-      side: THREE.DoubleSide,
+    deck.position.y = -this.platformThickness / 2;
+    this.arenaGroup.add(deck);
+
+    // Outer armor rim with recessed glowing flight-deck ring
+    const rimMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      emissive: new THREE.Color(cfg.accentSecondaryHex),
+      emissiveIntensity: 0.38,
+      metalness: 0.9,
+      roughness: 0.28,
+      envMapIntensity: 1.5,
     });
-    this.boundaryMesh = new THREE.Mesh(boundGeo, this.boundaryMaterial);
-    this.boundaryMesh.position.set(0, 0, 0);
-    this.arenaGroup.add(this.boundaryMesh);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(this.rimRadius - 12, 22, 12, 72), rimMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = -6;
+    this.arenaGroup.add(rim);
 
-    // 24 Glowing Vertical Neon Pillars along the perimeter boundary
-    for (let i = 0; i < 24; i++) {
-      const angle = (i / 24) * Math.PI * 2;
-      const x = Math.cos(angle) * this.currentRadius;
-      const z = Math.sin(angle) * this.currentRadius;
-      const isTitanSector = z < 0;
-
-      const colGeo = new THREE.CylinderGeometry(2.5, 2.5, this.maxVerticalLimit * 2, 8);
-      const colMat = new THREE.MeshBasicMaterial({
-        color: isTitanSector ? 0xff2244 : 0x00f0ff,
+    // Faction orientation strips (north/south) with polygonOffset to avoid Z-fighting
+    const northStrip = new THREE.Mesh(
+      new THREE.RingGeometry(420, 434, 64, 1, 0, Math.PI),
+      new THREE.MeshBasicMaterial({
+        color: cfg.accentPrimaryHex,
+        side: THREE.DoubleSide,
         transparent: true,
         opacity: 0.85,
-      });
-      const col = new THREE.Mesh(colGeo, colMat);
-      col.position.set(x, 0, z);
-      this.arenaGroup.add(col);
-    }
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
+    );
+    northStrip.rotation.x = -Math.PI / 2;
+    northStrip.rotation.z = Math.PI;
+    northStrip.position.y = 1.6;
+
+    const southStrip = new THREE.Mesh(
+      new THREE.RingGeometry(420, 434, 64, 1, 0, Math.PI),
+      new THREE.MeshBasicMaterial({
+        color: cfg.accentSecondaryHex,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.85,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
+    );
+    southStrip.rotation.x = -Math.PI / 2;
+    southStrip.position.y = 1.6;
+
+    const outerTacticalRing = new THREE.Mesh(
+      new THREE.RingGeometry(940, 948, 72),
+      new THREE.MeshBasicMaterial({
+        color: cfg.accentSecondaryHex,
+        transparent: true,
+        opacity: 0.28,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
+    );
+    outerTacticalRing.rotation.x = -Math.PI / 2;
+    outerTacticalRing.position.y = 1.5;
+
+    const centerRing = new THREE.Mesh(
+      new THREE.RingGeometry(180, 192, 64),
+      new THREE.MeshBasicMaterial({
+        color: cfg.accentSecondaryHex,
+        transparent: true,
+        opacity: 0.55,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
+    );
+    centerRing.rotation.x = -Math.PI / 2;
+    centerRing.position.y = 1.7;
+    this.arenaGroup.add(northStrip, southStrip, outerTacticalRing, centerRing);
   }
 
-  /**
-   * 4. Distant Anchor Megastructures (OUTSIDE the flight zone at radius 1750m)
-   */
-  private buildDistantMegastructures() {
-    const gantryPositions = [
-      { x: 0, z: -1750, rotY: 0, color: 0xff1744, label: 'TITAN CITADEL DOCK' },
-      { x: 1750, z: 0, rotY: Math.PI / 2, color: 0x38bdf8, label: 'EAST STATION ALPHA' },
-      { x: 0, z: 1750, rotY: Math.PI, color: 0x00e5ff, label: 'SWARM COMM RELAY' },
-      { x: -1750, z: 0, rotY: -Math.PI / 2, color: 0xa855f7, label: 'WEST REFUEL PLATFORM' },
-    ];
-
-    gantryPositions.forEach((gp) => {
-      const gantryGroup = new THREE.Group();
-      gantryGroup.position.set(gp.x, 0, gp.z);
-      gantryGroup.rotation.y = gp.rotY;
-
-      // Primary Spine Spire (480m tall)
-      const towerGeo = new THREE.CylinderGeometry(28, 45, 520, 16);
-      const towerMat = new THREE.MeshStandardMaterial({
-        color: 0x0f172a,
-        metalness: 0.9,
-        roughness: 0.25,
-      });
-      const tower = new THREE.Mesh(towerGeo, towerMat);
-      gantryGroup.add(tower);
-
-      // Docking Ring on tower
-      const armGeo = new THREE.TorusGeometry(55, 8, 12, 32);
-      const armMat = new THREE.MeshStandardMaterial({
-        color: 0x1e293b,
-        metalness: 0.85,
-        roughness: 0.3,
-        emissive: gp.color,
-        emissiveIntensity: 0.45,
-      });
-      const arm = new THREE.Mesh(armGeo, armMat);
-      arm.rotation.x = Math.PI / 2;
-      arm.position.set(0, 140, 0);
-      gantryGroup.add(arm);
-
-      this.rotatingParts.push(arm as any);
-      this.arenaGroup.add(gantryGroup);
-    });
-  }
-
-  /**
-   * 5. Dense Celestial Starfield & Distant Gas Giant Planet
-   */
-  private buildCosmicBackdrop() {
-    const starCount = 3200;
-    const starGeo = new THREE.BufferGeometry();
-    const positions = new Float32Array(starCount * 3);
-    const colors = new Float32Array(starCount * 3);
-
-    for (let i = 0; i < starCount; i++) {
-      const u = Math.random();
-      const v = Math.random();
-      const theta = u * 2.0 * Math.PI;
-      const phi = Math.acos(2.0 * v - 1.0);
-      const r = 3500 + Math.random() * 4000;
-
-      positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-      positions[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
-      positions[i * 3 + 2] = r * Math.cos(phi);
-
-      const starType = Math.random();
-      if (starType > 0.7) {
-        colors[i * 3] = 0.3; colors[i * 3 + 1] = 0.85; colors[i * 3 + 2] = 1.0; // Cyan
-      } else if (starType > 0.4) {
-        colors[i * 3] = 1.0; colors[i * 3 + 1] = 0.95; colors[i * 3 + 2] = 0.8; // Gold
-      } else if (starType > 0.2) {
-        colors[i * 3] = 1.0; colors[i * 3 + 1] = 0.35; colors[i * 3 + 2] = 0.3; // Titan Red
-      } else {
-        colors[i * 3] = 0.7; colors[i * 3 + 1] = 0.45; colors[i * 3 + 2] = 1.0; // Violet
-      }
-    }
-
-    starGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    starGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-
-    const starMat = new THREE.PointsMaterial({
-      size: 5.5,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.9,
-      blending: THREE.AdditiveBlending,
-    });
-
-    const starField = new THREE.Points(starGeo, starMat);
-    this.arenaGroup.add(starField);
-
-    // Distant Gas Giant Planet
-    const planetGeo = new THREE.SphereGeometry(650, 32, 32);
-    const planetMat = new THREE.MeshBasicMaterial({
-      color: 0x1e1b4b,
+  private buildBoundary() {
+    this.boundaryMaterial = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(this.activeConfig.accentSecondaryHex),
       wireframe: true,
       transparent: true,
-      opacity: 0.30,
-    });
-    const planet = new THREE.Mesh(planetGeo, planetMat);
-    planet.position.set(3000, -500, -3400);
-    this.arenaGroup.add(planet);
-
-    // Planetary Ring
-    const pRingGeo = new THREE.RingGeometry(900, 1500, 64);
-    const pRingMat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
+      opacity: 0.14,
       side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.22,
     });
-    const pRing = new THREE.Mesh(pRingGeo, pRingMat);
-    pRing.rotation.x = Math.PI / 2.6;
-    pRing.position.copy(planet.position);
-    this.arenaGroup.add(pRing);
+    this.boundaryMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(this.currentRadius, this.currentRadius, 520, 40, 4, true),
+      this.boundaryMaterial
+    );
+    this.boundaryMesh.position.y = 180;
+    this.arenaGroup.add(this.boundaryMesh);
   }
 
-  /**
-   * Dynamic frame updates: boundary pulse & slow orbital rotation
-   */
-  public update(deltaSeconds: number, shrinkProgress: number = 0) {
-    this.rotatingParts.forEach((part, idx) => {
-      part.rotation.z += deltaSeconds * (0.25 * (idx % 2 === 0 ? 1 : -1));
+  private buildArenaArchitecture(isSoftwareGl: boolean) {
+    const cfg = this.activeConfig;
+    const metalMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      metalness: 0.8,
+      roughness: 0.36,
+    });
+    const glowMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(cfg.accentPrimaryHex),
+      emissive: new THREE.Color(cfg.accentPrimaryHex),
+      emissiveIntensity: 1.5,
     });
 
-    // Subtle edge warning pulse
-    if (this.rimGlowRing && this.rimGlowRing.material) {
-      const pulse = 0.75 + 0.25 * Math.sin(Date.now() * 0.005);
-      (this.rimGlowRing.material as THREE.MeshBasicMaterial).opacity = pulse;
-    }
-
-    if (this.boundaryMaterial) {
-      this.boundaryMaterial.opacity = 0.20 + 0.08 * Math.sin(Date.now() * 0.003);
-    }
-  }
-
-  /**
-   * REAL PHYSICAL PLATFORM COLLISION ENGINE
-   * 
-   * 1. While within platform horizontal footprint (r <= platformRadius):
-   *    - The deck is a solid, impenetrable surface at deckElevation (y = 0).
-   *    - Ships cannot penetrate below deckElevation + shipRadius.
-   *    - Downward velocity is absorbed with a stable, kinetic bounce.
-   * 
-   * 2. When flying beyond the platform edge (r > platformRadius):
-   *    - There is no floor beneath the ship; they can fall or fly off the edge!
-   *    - If colliding with the vertical side wall cliff (-65 <= y <= 0), push out.
-   *    - If falling below the platform (y < -50), trigger edge altitude loss telemetry.
-   *    - Deep fall recovery repulsors engage below y = -180.
-   */
-  public checkPlatformCollision(
-    pos: THREE.Vector3,
-    vel: THREE.Vector3,
-    shipRadius: number = 10,
-    dt: number = 0.016
-  ): PlatformCollisionResult {
-    const horizDist = Math.sqrt(pos.x * pos.x + pos.z * pos.z);
-    const distToEdge = this.platformRadius - horizDist;
-    const isNearEdge = distToEdge >= 0 && distToEdge <= 160;
-    const isOverPlatform = horizDist <= this.platformRadius;
-    const altitudeAboveDeck = pos.y - this.deckElevation;
-
-    let onPlatform = false;
-    let isSurfaceContact = false;
-    let isFallingOff = false;
-
-    if (isOverPlatform) {
-      // ----------------------------------------------------
-      // CASE A: ABOVE THE SOLID PLATFORM
-      // ----------------------------------------------------
-      const minSafeY = this.deckElevation + shipRadius;
-
-      if (pos.y < minSafeY) {
-        // Physical surface collision: prevent ship from passing through the solid deck
-        pos.y = minSafeY;
-        isSurfaceContact = true;
-        onPlatform = true;
-
-        if (vel.y < 0) {
-          // Stable kinetic rebound: damp vertical speed and apply surface friction
-          vel.y = Math.min(22, -vel.y * 0.25);
-          vel.x *= 0.96;
-          vel.z *= 0.96;
-        }
-      } else {
-        onPlatform = true;
+    if (cfg.environmentType === 'COLOSSUS' || cfg.environmentType === 'VOID') {
+      // Monumental overhead warp/colossus arches
+      for (let i = 0; i < 3; i++) {
+        const arch = new THREE.Mesh(
+          new THREE.TorusGeometry(this.platformRadius * 0.92, 20, 8, isSoftwareGl ? 32 : 48, Math.PI),
+          i === 1 ? glowMat : metalMat
+        );
+        arch.rotation.y = (i * Math.PI) / 3;
+        arch.position.y = 40;
+        this.arenaGroup.add(arch);
+        if (cfg.environmentType === 'VOID') this.rotatingParts.push(arch);
+      }
+    } else if (cfg.environmentType === 'FOUNDRY') {
+      // Industrial gantry cranes & furnace pillars around outer ring
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const r = this.platformRadius + 160;
+        const pillar = new THREE.Mesh(new THREE.BoxGeometry(85, 580, 85), metalMat);
+        pillar.position.set(Math.cos(a) * r, 220, Math.sin(a) * r);
+        const vent = new THREE.Mesh(new THREE.BoxGeometry(92, 42, 92), glowMat);
+        vent.position.set(Math.cos(a) * r, 460, Math.sin(a) * r);
+        this.arenaGroup.add(pillar, vent);
       }
     } else {
-      // ----------------------------------------------------
-      // CASE B: BEYOND THE PLATFORM EDGE (OFF-DECK AIRSPACE)
-      // ----------------------------------------------------
-      const sideWallTop = this.deckElevation;
-      const sideWallBottom = this.deckElevation - this.platformThickness;
-
-      // 1. Check side wall collision if trying to re-enter through the vertical cliff
-      if (pos.y <= sideWallTop && pos.y >= sideWallBottom) {
-        if (horizDist < this.platformRadius + shipRadius) {
-          // Push ship out radially past the side wall
-          const angle = Math.atan2(pos.z, pos.x);
-          const pushR = this.platformRadius + shipRadius;
-          pos.x = Math.cos(angle) * pushR;
-          pos.z = Math.sin(angle) * pushR;
-
-          // Push outward velocity
-          const normalX = Math.cos(angle);
-          const normalZ = Math.sin(angle);
-          const dot = vel.x * normalX + vel.z * normalZ;
-          if (dot < 0) {
-            vel.x -= dot * 1.3 * normalX;
-            vel.z -= dot * 1.3 * normalZ;
-          }
-        }
+      // Orbital bastion spires
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+        const r = this.platformRadius + 240;
+        const spire = new THREE.Mesh(new THREE.CylinderGeometry(35, 95, 760, 8), metalMat);
+        spire.position.set(Math.cos(a) * r, 240, Math.sin(a) * r);
+        const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(34, 0), glowMat);
+        beacon.position.set(Math.cos(a) * r, 645, Math.sin(a) * r);
+        this.arenaGroup.add(spire, beacon);
+        this.rotatingParts.push(beacon);
       }
+    }
+  }
 
-      // 2. Check if ship has fallen below the platform deck
-      if (pos.y < this.deckElevation - 30) {
-        isFallingOff = true;
+  private buildAsteroidsInstanced(isSoftwareGl: boolean) {
+    const count = isSoftwareGl
+      ? Math.max(18, Math.floor(this.activeConfig.asteroidCount * 0.65))
+      : this.activeConfig.asteroidCount;
+    const geom = new THREE.DodecahedronGeometry(1, isSoftwareGl ? 1 : 2);
+    // Subtle deterministic vertex cragginess for natural silhouette (same look across GPUs)
+    const posAttr = geom.attributes.position;
+    for (let i = 0; i < posAttr.count; i++) {
+      const x = posAttr.getX(i);
+      const y = posAttr.getY(i);
+      const z = posAttr.getZ(i);
+      const disp = 0.84 + 0.30 * Math.abs(Math.sin(x * 3.1 + y * 2.3) * Math.cos(z * 2.7));
+      posAttr.setXYZ(i, x * disp, y * disp, z * disp);
+    }
+    geom.computeVertexNormals();
 
-        // Emergency recovery repulsors activate if falling into deep void
-        if (pos.y < -160) {
-          vel.y += 180 * dt;
-          if (horizDist > 0.001) {
-            vel.x += (-pos.x / horizDist) * 110 * dt;
-            vel.z += (-pos.z / horizDist) * 110 * dt;
+    const rockSet = proceduralPBR.getAsteroidRockTextures();
+    const mat = new THREE.MeshStandardMaterial({
+      color: this.activeConfig.environmentType === 'ASTEROID' ? 0xb8a89a : 0x9aa9bd,
+      ...(rockSet.map ? { map: rockSet.map } : {}),
+      ...(rockSet.normalMap ? { normalMap: rockSet.normalMap, normalScale: new THREE.Vector2(1.8, 1.8) } : {}),
+      ...(rockSet.roughnessMap ? { roughnessMap: rockSet.roughnessMap } : {}),
+      metalness: 0.22,
+      roughness: 0.96,
+      envMapIntensity: 0.85,
+    });
+    const inst = new THREE.InstancedMesh(geom, mat, count);
+    const dummy = new THREE.Object3D();
+    const tint = new THREE.Color();
+
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const dist = 540 + Math.random() * (this.platformRadius - 80);
+      const y = 30 + Math.random() * 290;
+      const sx = 14 + Math.random() * 34;
+      const sy = 12 + Math.random() * 28;
+      const sz = 14 + Math.random() * 32;
+      dummy.position.set(Math.cos(a) * dist, y, Math.sin(a) * dist);
+      dummy.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+      dummy.scale.set(sx, sy, sz);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+
+      const shade = 0.62 + Math.random() * 0.48;
+      const warm = (Math.random() - 0.5) * 0.08;
+      tint.setRGB(shade + warm, shade, shade - warm * 0.6);
+      inst.setColorAt(i, tint);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.computeBoundingSphere();
+    this.instancedAsteroids = inst;
+    this.arenaGroup.add(inst);
+  }
+
+  private buildDestructibles() {
+    const count = this.activeConfig.destructibleCount;
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      metalness: 0.78,
+      roughness: 0.34,
+    });
+    const coreMat = new THREE.MeshStandardMaterial({
+      color: 0xf97316,
+      emissive: 0xf97316,
+      emissiveIntensity: 1.5,
+    });
+
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + 0.35;
+      const r = 380 + (i % 2) * 310;
+      const group = new THREE.Group();
+      const tower = new THREE.Mesh(new THREE.CylinderGeometry(18, 24, 95, 6), bodyMat);
+      const node = new THREE.Mesh(new THREE.OctahedronGeometry(22, 0), coreMat);
+      node.position.y = 58;
+      group.add(tower, node);
+      const pos = new THREE.Vector3(Math.cos(a) * r, 48, Math.sin(a) * r);
+      group.position.copy(pos);
+      this.arenaGroup.add(group);
+      this.obstacles.push({
+        id: `destructible_${i}`,
+        position: pos,
+        radius: 30,
+        height: 110,
+        mesh: group,
+        kind: 'DESTRUCTIBLE',
+        hp: 120,
+        maxHp: 120,
+        destroyed: false,
+      });
+    }
+  }
+
+  private buildRepairStations() {
+    const count = this.activeConfig.repairStationCount;
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + Math.PI / 2;
+      const r = 640;
+      const group = new THREE.Group();
+      const base = new THREE.Mesh(
+        new THREE.CylinderGeometry(64, 74, 16, 12),
+        new THREE.MeshStandardMaterial({ color: 0x064e3b, metalness: 0.7, roughness: 0.3 })
+      );
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(68, 4, 8, 32),
+        new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.85 })
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 22;
+      const beacon = new THREE.Mesh(
+        new THREE.CylinderGeometry(58, 58, 120, 16, 1, true),
+        new THREE.MeshBasicMaterial({ color: 0x10b981, transparent: true, opacity: 0.14, side: THREE.DoubleSide })
+      );
+      beacon.position.y = 60;
+      group.add(base, ring, beacon);
+      const pos = new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r);
+      group.position.copy(pos);
+      this.arenaGroup.add(group);
+      this.repairStations.push({ id: `repair_${i}`, position: pos, radius: 95, mesh: group, ringMesh: ring });
+    }
+  }
+
+  private buildProtectionZones() {
+    const count = this.activeConfig.protectionZoneCount;
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + 0.1;
+      const r = 480;
+      const domeMat = createFresnelShieldMaterial(0x38bdf8);
+      domeMat.uniforms.uOpacity.value = 0.62;
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(95, 24, 16), domeMat);
+      const pos = new THREE.Vector3(Math.cos(a) * r, 35, Math.sin(a) * r);
+      dome.position.copy(pos);
+      dome.visible = false;
+      this.arenaGroup.add(dome);
+      this.shieldZoneMats.push(domeMat);
+      this.protectionZones.push({
+        id: `shield_zone_${i}`,
+        position: pos,
+        radius: 95,
+        active: false,
+        mesh: dome,
+      });
+    }
+  }
+
+  private buildDefensiveTurrets() {
+    const count = this.activeConfig.turretCount;
+    const mat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.85, roughness: 0.25 });
+    const tipMat = new THREE.MeshStandardMaterial({
+      color: 0xef4444,
+      emissive: 0xef4444,
+      emissiveIntensity: 1.6,
+    });
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2;
+      const r = 980;
+      const group = new THREE.Group();
+      const mount = new THREE.Mesh(new THREE.CylinderGeometry(20, 28, 60, 8), mat);
+      const barrel = new THREE.Mesh(new THREE.BoxGeometry(14, 14, 52), tipMat);
+      barrel.position.set(0, 32, -16);
+      group.add(mount, barrel);
+      const pos = new THREE.Vector3(Math.cos(a) * r, 30, Math.sin(a) * r);
+      group.position.copy(pos);
+      this.arenaGroup.add(group);
+      this.obstacles.push({
+        id: `turret_${i}`,
+        position: pos,
+        radius: 32,
+        height: 75,
+        mesh: group,
+        kind: 'TURRET',
+        turretCooldown: 2 + i,
+        hp: 180,
+        maxHp: 180,
+        destroyed: false,
+      });
+    }
+  }
+
+  private buildMovingHazards() {
+    const count = this.activeConfig.movingHazardCount;
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0x7f1d1d,
+      emissive: 0xf97316,
+      emissiveIntensity: 0.9,
+      metalness: 0.5,
+      roughness: 0.4,
+    });
+    for (let i = 0; i < count; i++) {
+      const orbitRadius = 320 + i * 190;
+      const orbitAngle = (i / Math.max(1, count)) * Math.PI * 2;
+      const mesh = new THREE.Mesh(new THREE.IcosahedronGeometry(26, 0), mat);
+      const pos = new THREE.Vector3(
+        Math.cos(orbitAngle) * orbitRadius,
+        85 + (i % 2) * 55,
+        Math.sin(orbitAngle) * orbitRadius
+      );
+      mesh.position.copy(pos);
+      this.arenaGroup.add(mesh);
+      this.obstacles.push({
+        id: `hazard_${i}`,
+        position: pos,
+        radius: 28,
+        height: 56,
+        mesh,
+        kind: 'MOVING',
+        orbitAngle,
+        orbitRadius,
+        orbitSpeed: 0.22 + (i % 2) * 0.12,
+      });
+    }
+  }
+
+  private buildCosmicBackdrop(isSoftwareGl: boolean) {
+    const cfg = this.activeConfig;
+
+    // 1. Deep-space procedural GLSL nebula sky dome
+    this.nebulaMat = createNebulaSkyDomeMaterial(cfg.accentPrimaryHex, cfg.accentSecondaryHex, cfg.accentSecondaryHex);
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(3750, 28, 18), this.nebulaMat);
+    dome.renderOrder = -10;
+    this.arenaGroup.add(dome);
+
+    // 2. Soft-glow optical starfield with subtle astrophysical blue/white/gold temperature tints
+    const starCount = isSoftwareGl ? 900 : 2200;
+    const positions = new Float32Array(starCount * 3);
+    const colors = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const r = 2400 + Math.random() * 1200;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      positions[i * 3 + 1] = r * Math.cos(phi);
+      positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+
+      const t = Math.random();
+      if (t < 0.25) {
+        colors[i * 3] = 0.68; colors[i * 3 + 1] = 0.86; colors[i * 3 + 2] = 1.0;
+      } else if (t < 0.4) {
+        colors[i * 3] = 1.0; colors[i * 3 + 1] = 0.9; colors[i * 3 + 2] = 0.72;
+      } else {
+        const b = 0.75 + Math.random() * 0.25;
+        colors[i * 3] = b; colors[i * 3 + 1] = b; colors[i * 3 + 2] = Math.min(1, b * 1.06);
+      }
+    }
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const glowSprite = proceduralPBR.getSoftGlowSprite();
+    const stars = new THREE.Points(
+      geom,
+      new THREE.PointsMaterial({
+        size: 16,
+        map: glowSprite,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        sizeAttenuation: true,
+      })
+    );
+    this.arenaGroup.add(stars);
+
+    // 3. Distant hero exoplanet with full PBR surface, clouds, Cassini rings & Rayleigh atmosphere halo
+    const planetTex = proceduralPBR.getPlanetTextures();
+    const planetPos = new THREE.Vector3(-1450, 320, -2450);
+    const planetRadius = 760;
+
+    const planet = new THREE.Mesh(
+      new THREE.SphereGeometry(planetRadius, isSoftwareGl ? 32 : 48, isSoftwareGl ? 24 : 32),
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        ...(planetTex.surface.map ? { map: planetTex.surface.map } : {}),
+        ...(planetTex.surface.normalMap ? { normalMap: planetTex.surface.normalMap, normalScale: new THREE.Vector2(1.2, 1.2) } : {}),
+        ...(planetTex.surface.roughnessMap ? { roughnessMap: planetTex.surface.roughnessMap } : {}),
+        ...(planetTex.surface.emissiveMap ? { emissiveMap: planetTex.surface.emissiveMap, emissive: new THREE.Color(0x38bdf8), emissiveIntensity: 0.45 } : {}),
+        roughness: 0.9,
+        metalness: 0.05,
+      })
+    );
+    planet.position.copy(planetPos);
+    this.planetMesh = planet;
+    this.arenaGroup.add(planet);
+
+    // Rotating translucent cloud layer
+    const clouds = new THREE.Mesh(
+      new THREE.SphereGeometry(planetRadius * 1.018, isSoftwareGl ? 28 : 40, isSoftwareGl ? 20 : 28),
+      new THREE.MeshStandardMaterial({
+        map: planetTex.cloudMap,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+        roughness: 0.95,
+      })
+    );
+    clouds.position.copy(planetPos);
+    this.planetCloudMesh = clouds;
+    this.arenaGroup.add(clouds);
+
+    // Rayleigh atmospheric limb glow halo
+    const atmo = new THREE.Mesh(
+      new THREE.SphereGeometry(planetRadius * 1.09, isSoftwareGl ? 28 : 40, isSoftwareGl ? 20 : 28),
+      createPlanetAtmosphereMaterial(cfg.accentSecondaryHex)
+    );
+    atmo.position.copy(planetPos);
+    this.arenaGroup.add(atmo);
+
+    // Iconic Cassini-division planetary ring (radial UV fix)
+    const ringGeom = new THREE.RingGeometry(planetRadius * 1.26, planetRadius * 2.08, isSoftwareGl ? 48 : 80);
+    const rPos = ringGeom.attributes.position;
+    const rUv = ringGeom.attributes.uv;
+    for (let i = 0; i < rPos.count; i++) {
+      const rx = rPos.getX(i);
+      const ry = rPos.getY(i);
+      const rad = Math.hypot(rx, ry);
+      const u = (rad - planetRadius * 1.26) / (planetRadius * 0.82);
+      rUv.setXY(i, Math.max(0, Math.min(1, u)), 0.5);
+    }
+    const ring = new THREE.Mesh(
+      ringGeom,
+      new THREE.MeshBasicMaterial({
+        map: planetTex.ringMap,
+        transparent: true,
+        opacity: 0.55,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    ring.position.copy(planetPos);
+    ring.rotation.x = Math.PI * 0.42;
+    ring.rotation.y = 0.28;
+    this.arenaGroup.add(ring);
+  }
+
+  public update(dt: number, shrinkingEnabled = false, elapsedTime = 0): { triggeredEvent: JuggernautArenaEventDef | null } {
+    let triggeredEvent: JuggernautArenaEventDef | null = null;
+
+    if (shrinkingEnabled && this.currentRadius > this.minRadius) {
+      this.currentRadius = Math.max(this.minRadius, this.currentRadius - dt * 2.2);
+      if (this.boundaryMesh) {
+        const s = this.currentRadius / this.baseRadius;
+        this.boundaryMesh.scale.set(s, 1, s);
+      }
+    }
+
+    for (const part of this.rotatingParts) {
+      part.rotation.y += dt * 0.28;
+    }
+
+    if (this.planetMesh) this.planetMesh.rotation.y += dt * 0.004;
+    if (this.planetCloudMesh) this.planetCloudMesh.rotation.y += dt * 0.009;
+    if (this.nebulaMat) this.nebulaMat.uniforms.uTime.value = elapsedTime;
+    for (const sm of this.shieldZoneMats) {
+      sm.uniforms.uTime.value = elapsedTime;
+    }
+
+    for (const st of this.repairStations) {
+      st.ringMesh.rotation.z += dt * 1.1;
+      st.ringMesh.position.y = 20 + Math.sin(elapsedTime * 2.5) * 6;
+    }
+
+    // Moving orbital hazards
+    for (const obs of this.obstacles) {
+      if (obs.kind === 'MOVING' && obs.orbitRadius && obs.orbitSpeed !== undefined) {
+        obs.orbitAngle = (obs.orbitAngle ?? 0) + obs.orbitSpeed * dt;
+        obs.position.x = Math.cos(obs.orbitAngle) * obs.orbitRadius;
+        obs.position.z = Math.sin(obs.orbitAngle) * obs.orbitRadius;
+        obs.mesh.position.copy(obs.position);
+        obs.mesh.rotation.y += dt * 1.3;
+        obs.mesh.rotation.x += dt * 0.7;
+      }
+    }
+
+    // Dynamic arena events cycle
+    this.eventClock += dt;
+    if (this.activeEvent) {
+      this.activeEvent.remainingSec = Math.max(0, this.activeEvent.remainingSec - dt);
+      if (this.activeEvent.remainingSec <= 0) {
+        if (this.activeEvent.def.id === 'SHIELD_DOMES') {
+          for (const z of this.protectionZones) {
+            z.active = false;
+            z.mesh.visible = false;
           }
         }
-
-        // Critical safety warp back to deck perimeter if fallen below limit
-        if (pos.y < this.minFallLimit) {
-          const recoveryAngle = Math.atan2(pos.z, pos.x);
-          const recoverR = this.platformRadius * 0.85;
-          pos.set(
-            Math.cos(recoveryAngle) * recoverR,
-            35,
-            Math.sin(recoveryAngle) * recoverR
-          );
-          vel.set(0, 15, 0);
+        this.activeEvent = null;
+      }
+    } else if (this.activeConfig.dynamicEvents.length > 0) {
+      const next = this.activeConfig.dynamicEvents[this.nextEventIndex % this.activeConfig.dynamicEvents.length];
+      if (this.eventClock >= next.intervalSec) {
+        this.eventClock = 0;
+        this.nextEventIndex += 1;
+        this.activeEvent = { def: next, remainingSec: next.durationSec };
+        triggeredEvent = next;
+        if (next.id === 'SHIELD_DOMES') {
+          for (const z of this.protectionZones) {
+            z.active = true;
+            z.mesh.visible = true;
+          }
         }
       }
     }
+
+    return { triggeredEvent };
+  }
+
+  public isInsideRepairStation(pos: THREE.Vector3): boolean {
+    for (const st of this.repairStations) {
+      const dx = pos.x - st.position.x;
+      const dz = pos.z - st.position.z;
+      if (dx * dx + dz * dz <= st.radius * st.radius && Math.abs(pos.y - st.position.y) < 120) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public findNearestRepairStation(pos: THREE.Vector3): { position: THREE.Vector3; distance: number } | null {
+    let best: { position: THREE.Vector3; distance: number } | null = null;
+    for (const st of this.repairStations) {
+      const d = pos.distanceTo(st.position);
+      if (!best || d < best.distance) best = { position: st.position, distance: d };
+    }
+    return best;
+  }
+
+  public isInsideProtectionZone(pos: THREE.Vector3): boolean {
+    for (const z of this.protectionZones) {
+      if (!z.active) continue;
+      if (pos.distanceTo(z.position) <= z.radius) return true;
+    }
+    return false;
+  }
+
+  public damageObstacleAt(pos: THREE.Vector3, radius: number, damage: number): ArenaObstacle | null {
+    for (const obs of this.obstacles) {
+      if (obs.destroyed || (obs.kind !== 'DESTRUCTIBLE' && obs.kind !== 'TURRET')) continue;
+      const dx = pos.x - obs.position.x;
+      const dy = pos.y - obs.position.y;
+      const dz = pos.z - obs.position.z;
+      const r = obs.radius + radius;
+      if (dx * dx + dy * dy + dz * dz <= r * r) {
+        obs.hp = Math.max(0, (obs.hp ?? 100) - damage);
+        if (obs.hp <= 0) {
+          obs.destroyed = true;
+          obs.mesh.visible = false;
+        }
+        return obs;
+      }
+    }
+    return null;
+  }
+
+  public checkPlatformCollision(pos: THREE.Vector3, shipRadius = 8): PlatformCollisionResult {
+    const distFromCenter = Math.hypot(pos.x, pos.z);
+    const onPlatform = distFromCenter <= this.platformRadius;
+    const distanceToEdge = this.platformRadius - distFromCenter;
+    const altitudeAboveDeck = pos.y - this.deckElevation;
+    const isSurfaceContact = onPlatform && altitudeAboveDeck <= shipRadius + 2;
+    const isNearEdge = onPlatform && distanceToEdge < 140;
+    const isFallingOff = !onPlatform && pos.y < -20;
 
     return {
       onPlatform,
       isSurfaceContact,
       isNearEdge,
       isFallingOff,
-      distanceToEdge: Math.round(distToEdge),
-      altitudeAboveDeck: Math.round(altitudeAboveDeck),
+      distanceToEdge,
+      altitudeAboveDeck,
     };
   }
 
-  /**
-   * Boundary checks with forcefield repulsion
-   */
-  public checkBoundary(
+  public checkObstacleCollision(
     pos: THREE.Vector3,
-    repelVelocity?: THREE.Vector3
-  ): {
-    distanceFromCenter: number;
-    isNearBoundary: boolean;
-    isOutOfBounds: boolean;
-    repulseVector: THREE.Vector3;
-  } {
-    const horizontalDist = Math.sqrt(pos.x * pos.x + pos.z * pos.z);
-    const vertDist = Math.abs(pos.y);
-
-    const isNearBoundary =
-      horizontalDist >= this.platformRadius - 120 ||
-      pos.y >= this.maxVerticalLimit - 60 ||
-      pos.y <= -60;
-
-    const isOutOfBounds =
-      horizontalDist >= this.currentRadius ||
-      pos.y >= this.maxVerticalLimit ||
-      pos.y <= -140;
-
-    const repulse = new THREE.Vector3(0, 0, 0);
-
-    if (isOutOfBounds) {
-      if (horizontalDist > 0.001) {
-        repulse.x = -pos.x / horizontalDist;
-        repulse.z = -pos.z / horizontalDist;
-      }
-      if (pos.y > this.maxVerticalLimit) {
-        repulse.y = -1;
-      } else if (pos.y < -140) {
-        repulse.y = 1;
-      }
-      repulse.normalize();
-
-      // Clamp so ships don't escape
-      if (horizontalDist > this.currentRadius + 30) {
-        const factor = (this.currentRadius + 30) / horizontalDist;
-        pos.x *= factor;
-        pos.z *= factor;
-      }
-      if (pos.y > this.maxVerticalLimit + 30) {
-        pos.y = this.maxVerticalLimit + 30;
-      }
-
-      if (repelVelocity) {
-        repelVelocity.addScaledVector(repulse, 110);
+    shipRadius: number
+  ): { collided: boolean; pushVector: THREE.Vector3 } {
+    for (const obs of this.obstacles) {
+      if (obs.destroyed) continue;
+      const dx = pos.x - obs.position.x;
+      const dy = pos.y - obs.position.y;
+      const dz = pos.z - obs.position.z;
+      const minDist = obs.radius + shipRadius;
+      const dSq = dx * dx + dy * dy + dz * dz;
+      if (dSq < minDist * minDist && dSq > 0.001) {
+        const d = Math.sqrt(dSq);
+        const push = (minDist - d) + 2;
+        return {
+          collided: true,
+          pushVector: new THREE.Vector3((dx / d) * push, (dy / d) * push, (dz / d) * push),
+        };
       }
     }
-
-    return {
-      distanceFromCenter: Math.round(horizontalDist),
-      isNearBoundary,
-      isOutOfBounds,
-      repulseVector: repulse,
-    };
+    return { collided: false, pushVector: new THREE.Vector3() };
   }
 
-  public checkObstacleCollision(shipPos: THREE.Vector3, shipRadius: number = 8) {
-    // Airspace is kept clean without intrusive obstacle blocks
-    return { collided: false };
+  public isOutOfBounds(pos: THREE.Vector3): boolean {
+    return (
+      Math.hypot(pos.x, pos.z) > this.currentRadius ||
+      pos.y < this.minFallLimit ||
+      pos.y > this.maxVerticalLimit
+    );
   }
 
   public dispose() {
+    if (this.instancedAsteroids) {
+      this.instancedAsteroids.dispose();
+    }
+    disposeJuggernautObject(this.arenaGroup);
+    if (this.arenaGroup.parent) {
+      this.arenaGroup.parent.remove(this.arenaGroup);
+    }
     this.arenaGroup.clear();
     this.obstacles = [];
+    this.repairStations = [];
+    this.protectionZones = [];
     this.rotatingParts = [];
+    this.shieldZoneMats = [];
+    this.nebulaMat = null;
+    this.planetMesh = null;
+    this.planetCloudMesh = null;
+    this.instancedAsteroids = null;
   }
 }
 

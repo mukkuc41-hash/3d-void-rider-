@@ -9,6 +9,7 @@ import {
   MatchOutcomeInput,
 } from './game/progression';
 import { garagePersistence } from './game/garagePersistence';
+import type { LifeTelemetry } from './game/lifeSystem';
 import {
   authClient,
   AuthUserPublic,
@@ -33,6 +34,7 @@ import {
   PlayerInput,
   PlayerRaceState,
   PowerUpType,
+  LosingMenuStats,
   RaceResult,
   RoomState,
   RunStats,
@@ -213,6 +215,9 @@ export default function App() {
   const [isFinalCollapseResultsOpen, setIsFinalCollapseResultsOpen] = useState<boolean>(false);
   const [isGameOverOpen, setIsGameOverOpen] = useState<boolean>(false);
   const [gameOverStats, setGameOverStats] = useState<RunStats | null>(null);
+  const [losingMenuStats, setLosingMenuStats] = useState<LosingMenuStats | null>(null);
+  const [lifeTelemetry, setLifeTelemetry] = useState<LifeTelemetry | null>(null);
+  const lastLosingSourceRef = useRef<'RACE' | 'JUGGERNAUT' | 'CONVOY'>('RACE');
   const [isPauseOpen, setIsPauseOpen] = useState<boolean>(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [settingsTab, setSettingsTab] = useState<'COSMIC_TELEMETRY' | 'AV_HUD'>('COSMIC_TELEMETRY');
@@ -598,7 +603,13 @@ export default function App() {
         setMilestoneMessage(m);
         setTimeout(() => setMilestoneMessage(null), 3500);
       },
+      onLifeTelemetry: telem => setLifeTelemetry(telem),
+      onPlayerEliminated: stats => {
+        lastLosingSourceRef.current = 'RACE';
+        setLosingMenuStats(stats);
+      },
       onGameOver: stats => {
+        lastLosingSourceRef.current = 'RACE';
         setGameOverStats(stats);
         setIsGameOverOpen(true);
         setAppState('MAIN_MENU');
@@ -792,6 +803,36 @@ export default function App() {
     networkClient.onRaceStateSync = players => {
       if (engineRef.current && networkClient.playerId) {
         engineRef.current.syncRemotePlayers(players, networkClient.playerId);
+        const me = players[networkClient.playerId];
+        if (me && typeof me.lives === 'number') {
+          engineRef.current.syncMultiplayerLife({
+            lives: me.lives,
+            maxLives: me.maxLives,
+            startingLives: me.startingLives,
+            livesConsumed: me.livesConsumed,
+            isEliminated: me.isEliminated,
+          });
+        }
+      }
+    };
+
+    networkClient.onPlayerLifeUpdated = payload => {
+      if (payload.playerId === networkClient.playerId && engineRef.current) {
+        engineRef.current.syncMultiplayerLife({
+          ...payload.lifeState,
+          eventId: payload.eventId,
+          reason: payload.reason,
+        });
+      }
+    };
+
+    networkClient.onPlayerEliminated = payload => {
+      if (payload.playerId === networkClient.playerId && engineRef.current) {
+        engineRef.current.syncMultiplayerLife({
+          ...payload.lifeState,
+          eventId: payload.eventId,
+          reason: payload.reason,
+        });
       }
     };
 
@@ -853,9 +894,37 @@ export default function App() {
           setJuggernautCombatTelemetry(combatTelem);
           if (combatTelem.isMatchOver && combatTelem.finalStats && !isJuggernautVictoryOpenRef.current) {
             isJuggernautVictoryOpenRef.current = true;
-            setIsJuggernautVictoryOpen(true);
             const fStats = combatTelem.finalStats;
             const wonJugg = Boolean(fStats.victory);
+            const scoreVal = Math.round((fStats.totalDamageDealt || 0) + (fStats.shipsEliminated || 0) * 250);
+            const durVal = Math.round(fStats.matchTimeSeconds || (Date.now() - matchStartMsRef.current) / 1000);
+            const lifeSnap = combatTelem.lifeTelemetry;
+            if (wonJugg) {
+              setIsJuggernautVictoryOpen(true);
+            } else {
+              lastLosingSourceRef.current = 'JUGGERNAUT';
+              setLosingMenuStats({
+                experienceName: 'Juggernaut Combat',
+                submodeName: `${combatTelem.mode === 'APEX_PREDATOR' ? 'Apex Predator' : 'Swarm Hunt'} · ${combatTelem.playerRole}`,
+                modeId: 'JUGGERNAUT_COMBAT',
+                category: 'JUGGERNAUT',
+                difficulty: 'STANDARD',
+                startingLives: fStats.startingLives ?? lifeSnap?.startingLives ?? 2,
+                maxLives: fStats.maxLives ?? lifeSnap?.maximumLives ?? 2,
+                livesConsumed: fStats.livesConsumed ?? lifeSnap?.livesConsumed ?? 0,
+                remainingLives: fStats.remainingLives ?? lifeSnap?.remainingLives ?? 0,
+                reason: fStats.reason || 'PLAYER ELIMINATED',
+                finalScore: scoreVal,
+                sessionDurationSec: durVal,
+                eliminations: fStats.shipsEliminated || 0,
+                damageDealt: Math.round(fStats.totalDamageDealt || 0),
+                creditsEarned: fStats.creditsEarned || 0,
+                xpEarned: fStats.xpEarned || 0,
+                lossHistory: lifeSnap?.lossHistory,
+              });
+              setGameOverStats(null);
+              setIsGameOverOpen(true);
+            }
             recordMatchOutcome({
               mode: 'JUGGERNAUT_COMBAT',
               trackId: 'void_rift',
@@ -863,13 +932,13 @@ export default function App() {
               result: wonJugg ? 'WIN' : 'LOSS',
               rank: wonJugg ? 1 : 2,
               totalRacers: 8,
-              score: Math.round((fStats.damageDealt || 0) + (fStats.eliminations || 0) * 250),
-              durationSec: Math.round(fStats.matchTimeElapsed || (Date.now() - matchStartMsRef.current) / 1000),
+              score: scoreVal,
+              durationSec: durVal,
               finishTimeMs: null,
               creditsEarned: fStats.creditsEarned || 0,
               xpEarned: fStats.xpEarned || 0,
-              eliminations: fStats.eliminations || 0,
-              damageDealt: Math.round(fStats.damageDealt || 0),
+              eliminations: fStats.shipsEliminated || 0,
+              damageDealt: Math.round(fStats.totalDamageDealt || 0),
               juggernautsDefeatedDelta: wonJugg ? 1 : 0,
               topSpeed: Math.round(maxRaceSpeedRef.current),
             });
@@ -886,9 +955,40 @@ export default function App() {
             !isConvoyVictoryOpenRef.current
           ) {
             isConvoyVictoryOpenRef.current = true;
-            setIsConvoyVictoryOpen(true);
             const cf = cTelem.finalStats;
             const wonConvoy = cTelem.missionState === 'VICTORY';
+            const scoreVal = Math.round((cf.dronesDestroyed || 0) * 200 + (cf.transportsSaved || 0) * 500);
+            const durVal = Math.round(cf.timeElapsedSeconds || (Date.now() - matchStartMsRef.current) / 1000);
+            const lifeSnap = cTelem.lifeTelemetry;
+            if (wonConvoy) {
+              setIsConvoyVictoryOpen(true);
+            } else {
+              lastLosingSourceRef.current = 'CONVOY';
+              const distMeters = Math.round((cTelem.maxRouteKmReached || cTelem.currentRouteKm || 0) * 1000);
+              setLosingMenuStats({
+                experienceName: 'Convoy Guardian',
+                submodeName: cTelem.variant === 'HUNTERS' || (cTelem.variant as string) === 'HUNTER' ? 'Hunter Intercept' : 'Saviour Escort',
+                modeId: 'CONVOY_GUARDIAN',
+                category: 'CONVOY',
+                difficulty: 'STANDARD',
+                startingLives: cf.startingLives ?? lifeSnap?.startingLives ?? 3,
+                maxLives: cf.maxLives ?? lifeSnap?.maximumLives ?? 3,
+                livesConsumed: cf.livesConsumed ?? lifeSnap?.livesConsumed ?? 0,
+                remainingLives: cf.remainingLives ?? lifeSnap?.remainingLives ?? 0,
+                reason: cf.reason || 'MISSION FAILED',
+                objectiveFailed: Boolean(cf.objectiveFailedWithoutLifeLoss),
+                finalScore: scoreVal,
+                sessionDurationSec: durVal,
+                distance: distMeters > 0 ? distMeters : undefined,
+                progressPercent: Math.round(cTelem.routeProgressPercent || 0),
+                eliminations: cf.dronesDestroyed || 0,
+                creditsEarned: cf.creditsEarned || 0,
+                xpEarned: cf.xpEarned || 0,
+                lossHistory: lifeSnap?.lossHistory,
+              });
+              setGameOverStats(null);
+              setIsGameOverOpen(true);
+            }
             recordMatchOutcome({
               mode: 'CONVOY_GUARDIAN',
               trackId: 'void_rift',
@@ -896,13 +996,13 @@ export default function App() {
               result: wonConvoy ? 'WIN' : 'LOSS',
               rank: wonConvoy ? 1 : 2,
               totalRacers: 4,
-              score: Math.round((cf.hostilesDestroyed || 0) * 200 + (cf.shipsSaved || 0) * 500),
-              durationSec: Math.round(cf.missionDurationSeconds || (Date.now() - matchStartMsRef.current) / 1000),
+              score: scoreVal,
+              durationSec: durVal,
               finishTimeMs: null,
               creditsEarned: cf.creditsEarned || 0,
               xpEarned: cf.xpEarned || 0,
-              eliminations: cf.hostilesDestroyed || 0,
-              damageDealt: Math.round(cf.damageDealt || 0),
+              eliminations: cf.dronesDestroyed || 0,
+              damageDealt: 0,
               convoysSavedDelta: wonConvoy ? 1 : 0,
               topSpeed: Math.round(maxRaceSpeedRef.current),
             });
@@ -1384,6 +1484,8 @@ export default function App() {
     maxRaceSpeedRef.current = 0;
     setIsPauseOpen(false);
     setIsGameOverOpen(false);
+    setLosingMenuStats(null);
+    setGameOverStats(null);
     setIsResultsOpen(false);
     setIsFinalCollapseResultsOpen(false);
     setFinalCollapseStats(null);
@@ -1418,6 +1520,10 @@ export default function App() {
     matchStartMsRef.current = Date.now();
     maxRaceSpeedRef.current = 0;
     setIsJuggernautVictoryOpen(false);
+    setIsGameOverOpen(false);
+    setLosingMenuStats(null);
+    setGameOverStats(null);
+    isJuggernautVictoryOpenRef.current = false;
     if (engineRef.current) {
       engineRef.current.resumeGame();
       const currentTelem = engineRef.current.getJuggernautCombatTelemetry();
@@ -1435,11 +1541,16 @@ export default function App() {
   const handleReturnFromJuggernaut = () => {
     sound.playMenuClick();
     setIsJuggernautVictoryOpen(false);
+    setIsGameOverOpen(false);
+    setLosingMenuStats(null);
+    setGameOverStats(null);
     setIsJuggernautCombatActive(false);
+    isJuggernautVictoryOpenRef.current = false;
     if (engineRef.current) {
       engineRef.current.stopJuggernautCombat();
       engineRef.current.stopRace();
     }
+    setLifeTelemetry(null);
     setAppState('MAIN_MENU');
   };
 
@@ -1476,7 +1587,13 @@ export default function App() {
 
   const handleReplayConvoy = () => {
     sound.playMenuClick();
+    matchStartMsRef.current = Date.now();
+    maxRaceSpeedRef.current = 0;
     setIsConvoyVictoryOpen(false);
+    setIsGameOverOpen(false);
+    setLosingMenuStats(null);
+    setGameOverStats(null);
+    isConvoyVictoryOpenRef.current = false;
     setConvoyTelemetry(null);
     if (engineRef.current) {
       engineRef.current.resumeGame();
@@ -1487,30 +1604,40 @@ export default function App() {
   const handleReturnFromConvoy = () => {
     sound.playMenuClick();
     setIsConvoyVictoryOpen(false);
+    setIsGameOverOpen(false);
+    setLosingMenuStats(null);
+    setGameOverStats(null);
     setIsConvoyActive(false);
+    isConvoyVictoryOpenRef.current = false;
     if (engineRef.current) {
       engineRef.current.stopConvoyGuardian();
       engineRef.current.stopRace();
     }
+    setLifeTelemetry(null);
     setAppState('MAIN_MENU');
   };
 
   const handleReturnToLobby = () => {
     setIsPauseOpen(false);
     setIsGameOverOpen(false);
+    setLosingMenuStats(null);
+    setGameOverStats(null);
     setIsResultsOpen(false);
     setIsFinalCollapseResultsOpen(false);
     setFinalCollapseStats(null);
     if (isJuggernautCombatActive) {
       setIsJuggernautCombatActive(false);
       setIsJuggernautVictoryOpen(false);
+      isJuggernautVictoryOpenRef.current = false;
       engineRef.current?.stopJuggernautCombat();
     }
     if (isConvoyActive) {
       setIsConvoyActive(false);
       setIsConvoyVictoryOpen(false);
+      isConvoyVictoryOpenRef.current = false;
       engineRef.current?.stopConvoyGuardian();
     }
+    setLifeTelemetry(null);
     setAppState('MAIN_MENU');
     setIntroTelemetry(null);
     setCountdown(null);
@@ -1865,11 +1992,29 @@ export default function App() {
         <JuggernautHUD
           telemetry={juggernautCombatTelemetry}
           onTriggerAbility={(id) => engineRef.current?.triggerJuggernautAbility(id)}
-          onTogglePause={handleTogglePause}
-          onJoystickInput={(input) => engineRef.current?.handleJuggernautJoystick(input)}
-          onFirePress={(isFiring) => engineRef.current?.handleJuggernautFire(isFiring)}
-          onBoostPress={(isBoosting) => engineRef.current?.handleJuggernautBoost(isBoosting)}
+          onTriggerClassAbility={(slot) => engineRef.current?.triggerJuggernautClassAbility(slot)}
+          onExit={handleReturnFromJuggernaut}
+          onJoystickChange={(steerX, pitchY) => engineRef.current?.handleJuggernautJoystick({ steerX, pitchY })}
+          onRightStickChange={(yaw, pitch) => engineRef.current?.setJuggernautRightStickLook(yaw, pitch)}
+          onStrafeChange={(x, y) => engineRef.current?.setJuggernautStrafeInput(x, y)}
+          onFiringChange={(isFiring) => engineRef.current?.handleJuggernautFire(isFiring)}
+          onSecondaryFiringChange={(isFiring) => engineRef.current?.setJuggernautSecondaryFire(isFiring)}
+          onBoostingChange={(isBoosting) => engineRef.current?.handleJuggernautBoost(isBoosting)}
+          onDriftChange={(drifting) => engineRef.current?.setJuggernautDrift(drifting)}
           onDirectionalInput={(input) => engineRef.current?.handleJuggernautDirectionalInput(input)}
+          onReactorPreset={(preset) => engineRef.current?.setJuggernautReactorPreset(preset)}
+          onTransform={() => engineRef.current?.triggerJuggernautTransform()}
+          onCameraModeChange={(mode) => engineRef.current?.setJuggernautCameraMode(mode)}
+          onCameraZoom={(delta) => engineRef.current?.adjustJuggernautCameraZoom(delta)}
+          onFlightAssistChange={(mode) => engineRef.current?.setJuggernautFlightAssist(mode)}
+          onAutoLevel={() => engineRef.current?.triggerJuggernautAutoLevel()}
+          onBarrelRoll={(dir) => engineRef.current?.triggerJuggernautBarrelRoll(dir)}
+          onEvade={() => engineRef.current?.triggerJuggernautEvade()}
+          onToggleTargetLock={() => engineRef.current?.toggleJuggernautTargetLock()}
+          onCycleTarget={() => engineRef.current?.cycleJuggernautTarget()}
+          onTogglePause={() => engineRef.current?.setJuggernautPaused(!juggernautCombatTelemetry.isPaused)}
+          onSpectatorChange={(mode) => engineRef.current?.setJuggernautSpectatorMode(mode)}
+          onReplayControl={(ctrl) => engineRef.current?.setJuggernautReplayControls(ctrl)}
         />
       )}
 
@@ -1941,6 +2086,7 @@ export default function App() {
           missileTelemetry={missileTelemetry}
           activeShieldTelemetry={activeShieldTelemetry}
           minimapTelemetry={minimapTelemetry}
+          lifeTelemetry={lifeTelemetry}
           onFireMissile={() => {
             engineRef.current?.firePlayerMissile();
           }}
@@ -2300,12 +2446,29 @@ export default function App() {
         />
       )}
 
-      {/* Game Over / Vessel Destroyed Modal */}
+      {/* Universal Limited Life — Dedicated Losing / Elimination Menu */}
       {isGameOverOpen && (
         <GameOverModal
           stats={gameOverStats}
-          onRestart={handleRestartRace}
-          onReturnToLobby={handleReturnToLobby}
+          losingStats={losingMenuStats}
+          onRestart={() => {
+            if (lastLosingSourceRef.current === 'JUGGERNAUT') {
+              handleReplayJuggernaut();
+            } else if (lastLosingSourceRef.current === 'CONVOY') {
+              handleReplayConvoy();
+            } else {
+              handleRestartRace();
+            }
+          }}
+          onReturnToLobby={() => {
+            if (lastLosingSourceRef.current === 'JUGGERNAUT') {
+              handleReturnFromJuggernaut();
+            } else if (lastLosingSourceRef.current === 'CONVOY') {
+              handleReturnFromConvoy();
+            } else {
+              handleReturnToLobby();
+            }
+          }}
         />
       )}
 
@@ -2726,20 +2889,37 @@ export default function App() {
         />
       )}
 
-      {/* JUGGERNAUT SPACE COMBAT — Mode Selection & Role Assignment Modal */}
+      {/* JUGGERNAUT SPACE COMBAT — Full Redesigned Command Bridge Hub */}
       <JuggernautModal
         isOpen={isJuggernautModalOpen}
         onClose={() => setIsJuggernautModalOpen(false)}
         onStartMatch={handleStartJuggernautCombat}
-        currentShipId={currentShipId}
+        playerShipId={currentShipId}
       />
 
-      {/* JUGGERNAUT SPACE COMBAT — Victory / Defeat Match End Summary Modal */}
-      {isJuggernautVictoryOpen && (
+      {/* JUGGERNAUT SPACE COMBAT — Victory / Defeat Match Analytics & Replay Modal */}
+      {isJuggernautVictoryOpen && juggernautCombatTelemetry?.finalStats && (
         <JuggernautVictoryModal
-          stats={juggernautCombatTelemetry?.finalStats || null}
-          onReplayMatch={handleReplayJuggernaut}
-          onReturnToMainMenu={handleReturnFromJuggernaut}
+          stats={juggernautCombatTelemetry.finalStats}
+          onReplay={handleReplayJuggernaut}
+          onMenu={handleReturnFromJuggernaut}
+          onWatchReplay={async (replayId) => {
+            const { loadJuggernautProfile } = await import('./game/juggernaut/juggernautProgression');
+            const rep = loadJuggernautProfile().savedReplays.find((r) => r.id === replayId);
+            if (rep) {
+              setIsJuggernautVictoryOpen(false);
+              handleStartJuggernautCombat({
+                mode: 'APEX_PREDATOR',
+                variantId: rep.variantId,
+                arenaId: rep.arenaId,
+                playerRole: 'JUGGERNAUT',
+                playerShipId: currentShipId,
+                difficulty: 'NORMAL',
+                matchDurationSeconds: rep.durationSec,
+                replayData: rep,
+              });
+            }
+          }}
         />
       )}
 

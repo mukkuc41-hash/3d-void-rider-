@@ -5,6 +5,7 @@
  */
 import { JuggernautModeTelemetry } from '../types';
 import { sound } from './audio';
+import { lifeSystem } from './lifeSystem';
 
 export class JuggernautModeDirector {
   public isActive: boolean = false;
@@ -29,6 +30,9 @@ export class JuggernautModeDirector {
     this.juggernautShield = 200;
     this.interceptorsRemaining = 5;
     this.distanceToEscapeGateMeters = 7500;
+    if (asJuggernaut) {
+      lifeSystem.initSession('JUGGERNAUT_LEGACY');
+    }
     sound.playAlarmAlert();
   }
 
@@ -55,7 +59,20 @@ export class JuggernautModeDirector {
       this.juggernautHealth = Math.max(0, this.juggernautHealth - amount);
       sound.playExplosion();
     }
-    return this.juggernautHealth <= 0;
+    if (this.juggernautHealth <= 0) {
+      if (this.isPlayerJuggernaut && lifeSystem.isActive()) {
+        const res = lifeSystem.deductLife('JUGGERNAUT HULL BREACHED');
+        if (res.respawnAllowed && !res.eliminated) {
+          this.juggernautHealth = this.juggernautMaxHealth;
+          this.juggernautShield = 200;
+          lifeSystem.completeRespawn();
+          sound.playRespawn();
+          return false;
+        }
+      }
+      return true;
+    }
+    return false;
   }
 
   public destroyInterceptor(): number {
@@ -86,6 +103,7 @@ export class JuggernautModeDirector {
 
   public stop() {
     this.isActive = false;
+    lifeSystem.stopSession();
   }
 }
 

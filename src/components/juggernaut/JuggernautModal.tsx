@@ -1,519 +1,979 @@
 /**
- * VOID-RIDER 3D — JUGGERNAUT SPACE COMBAT MODAL
- * Mode selection and ship/role assignment workflow:
- * 1. Select Mode: APEX PREDATOR or SWARM HUNT
- * 2. Role & Ship Assignment: Briefing, abilities, arena preview
- * 3. Start Match button
+ * VOID-RIDER 3D — JUGGERNAUT COMMAND HUB (COMPLETE REDESIGN)
+ *
+ * Tabs: PLAY | CLASSES | HANGAR | MULTIPLAYER | TRAINING | CAREER | CONTROLS
+ * Preserves the signature dark navy / frosted-sapphire glass aesthetic.
  */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  ShieldAlert,
-  Skull,
-  Swords,
-  ChevronRight,
-  ArrowLeft,
+  X,
+  Crosshair,
+  Shield,
   Zap,
-  Timer,
   Play,
-  Sparkles,
+  Trophy,
+  Wrench,
   Users,
+  Sliders,
+  Sparkles,
+  Check,
+  Lock,
+  Film,
+  Compass,
+  Award,
 } from 'lucide-react';
+import { JuggernautMatchConfig, JuggernautRole } from '../../game/juggernaut/juggernautTypes';
 import {
-  JuggernautCombatMode,
-  JuggernautRole,
-  JuggernautMatchConfig,
-} from '../../game/juggernaut/juggernautTypes';
-import { sound } from '../../game/audio';
+  COSMETIC_PRESETS,
+  getShipClassDef,
+  SPACESHIP_CLASS_LIST,
+  SpaceshipClassId,
+} from '../../game/juggernaut/juggernautClasses';
+import {
+  JUGGERNAUT_ARENA_LIST,
+  JUGGERNAUT_VARIANT_LIST,
+  JuggernautArenaId,
+  JuggernautTrainingModuleId,
+  JuggernautVariantId,
+  TRAINING_MODULES,
+} from '../../game/juggernaut/juggernautVariants';
+import { AI_DIFFICULTY_LIST, JuggernautAIDifficulty } from '../../game/juggernaut/juggernautAI';
+import {
+  getXpForLevel,
+  JUGGERNAUT_ACHIEVEMENTS,
+  JUGGERNAUT_SEASON_INFO,
+  JuggernautProfileState,
+  JuggernautReplayData,
+  loadJuggernautProfile,
+  saveJuggernautProfile,
+  unlockShipClass,
+  upgradeShipClass,
+} from '../../game/juggernaut/juggernautProgression';
+import { JuggernautHangarPreview } from './JuggernautHangarPreview';
+import { networkClient } from '../../network/client';
+
+type HubTab = 'PLAY' | 'CLASSES' | 'HANGAR' | 'MULTIPLAYER' | 'TRAINING' | 'CAREER' | 'CONTROLS';
 
 interface JuggernautModalProps {
   isOpen: boolean;
   onClose: () => void;
   onStartMatch: (config: JuggernautMatchConfig) => void;
-  currentShipId: string;
+  playerShipId?: string;
 }
 
 export const JuggernautModal: React.FC<JuggernautModalProps> = ({
   isOpen,
   onClose,
   onStartMatch,
-  currentShipId,
+  playerShipId = 'VR-0777',
 }) => {
-  const [step, setStep] = useState<'MODE_SELECT' | 'ROLE_ASSIGN' | 'BRIEFING'>('MODE_SELECT');
-  const [selectedMode, setSelectedMode] = useState<JuggernautCombatMode>('APEX_PREDATOR');
-  const [selectedRole, setSelectedRole] = useState<JuggernautRole>('JUGGERNAUT');
-  const [difficulty, setDifficulty] = useState<'STANDARD' | 'VETERAN' | 'ELITE'>('STANDARD');
-  const [shrinkingBoundary, setShrinkingBoundary] = useState<boolean>(true);
+  const [tab, setTab] = useState<HubTab>('PLAY');
+  const [profile, setProfile] = useState<JuggernautProfileState>(() => loadJuggernautProfile());
+  const [variantId, setVariantId] = useState<JuggernautVariantId>(profile.preferredVariantId);
+  const [arenaId, setArenaId] = useState<JuggernautArenaId>(profile.preferredArenaId);
+  const [difficulty, setDifficulty] = useState<JuggernautAIDifficulty>(profile.preferredDifficulty);
+  const [classId, setClassId] = useState<SpaceshipClassId>(profile.preferredClassId);
+  const [role, setRole] = useState<JuggernautRole>('JUGGERNAUT');
+  const [ranked, setRanked] = useState(false);
+  const [shrinking, setShrinking] = useState(false);
+  const [previewStage, setPreviewStage] = useState(0);
+  const [roomCode, setRoomCode] = useState('');
+  const [queueStatus, setQueueStatus] = useState('');
+  const [feedbackMsg, setFeedbackMsg] = useState('');
+  const [leaderboard, setLeaderboard] = useState<any[]>([]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setProfile(loadJuggernautProfile());
+    fetch('/api/juggernaut/leaderboard')
+      .then((r) => r.json())
+      .then((d) => setLeaderboard(Array.isArray(d.entries) ? d.entries : []))
+      .catch(() => setLeaderboard([]));
+  }, [isOpen, tab]);
 
   if (!isOpen) return null;
 
-  const handleSelectMode = (mode: JuggernautCombatMode) => {
-    sound.playMenuClick();
-    setSelectedMode(mode);
-    if (mode === 'APEX_PREDATOR') {
-      setSelectedRole('JUGGERNAUT');
-    } else {
-      setSelectedRole('SURVIVOR');
-    }
-    setStep('ROLE_ASSIGN');
+  const selectedVariant = JUGGERNAUT_VARIANT_LIST.find((v) => v.id === variantId) || JUGGERNAUT_VARIANT_LIST[0];
+  const selectedClass = getShipClassDef(classId);
+  const equippedCosmeticId =
+    profile.equippedCosmeticByClass[classId] || selectedClass.defaultCosmeticId;
+  const classMastery = profile.masteryByClass[classId];
+
+  const notify = (msg: string) => {
+    setFeedbackMsg(msg);
+    setTimeout(() => setFeedbackMsg(''), 2600);
   };
 
-  const handleLaunch = () => {
-    sound.playRouteSelected();
+  const launchMatch = (extra?: Partial<JuggernautMatchConfig>) => {
+    const nextProfile = {
+      ...profile,
+      preferredVariantId: variantId,
+      preferredArenaId: arenaId,
+      preferredDifficulty: difficulty,
+      preferredClassId: classId,
+    };
+    saveJuggernautProfile(nextProfile);
+    setProfile(nextProfile);
+
     onStartMatch({
-      mode: selectedMode,
-      playerRole: selectedRole,
-      playerShipId: currentShipId || 'VR-0777',
+      mode: selectedVariant.legacyMode,
+      variantId,
+      arenaId,
+      playerRole: role,
+      playerShipId,
+      playerClassId: classId,
+      playerCosmeticId: equippedCosmeticId,
       difficulty,
-      matchDurationSeconds: 180,
-      shrinkingBoundary: selectedMode === 'SWARM_HUNT' ? shrinkingBoundary : false,
+      matchDurationSeconds: selectedVariant.defaultDurationSeconds,
+      shrinkingBoundary: shrinking,
+      ranked: ranked && selectedVariant.allowRanked,
+      ...extra,
+    });
+    onClose();
+  };
+
+  const launchTraining = (moduleId: JuggernautTrainingModuleId) => {
+    const mod = TRAINING_MODULES.find((m) => m.id === moduleId);
+    launchMatch({
+      trainingModuleId: moduleId,
+      arenaId: mod?.recommendedArena || arenaId,
+      ranked: false,
+      matchDurationSeconds: 600,
     });
   };
 
+  const launchReplay = (replay: JuggernautReplayData) => {
+    launchMatch({
+      variantId: replay.variantId,
+      arenaId: replay.arenaId,
+      replayData: replay,
+      ranked: false,
+    });
+  };
+
+  const handleUnlockClass = (id: SpaceshipClassId) => {
+    const copy = { ...profile, unlockedClassIds: [...profile.unlockedClassIds] };
+    const res = unlockShipClass(copy, id);
+    if (res.ok) {
+      setProfile(copy);
+      setClassId(id);
+      notify(`${getShipClassDef(id).name} unlocked!`);
+    } else {
+      notify(res.reason || 'Unable to unlock ship class.');
+    }
+  };
+
+  const handleUpgradeClass = (id: SpaceshipClassId) => {
+    const copy = { ...profile, masteryByClass: { ...profile.masteryByClass } };
+    const res = upgradeShipClass(copy, id);
+    if (res.ok) {
+      setProfile(copy);
+      notify(`Upgraded ${getShipClassDef(id).codename} to Tier ${res.newLevel}!`);
+    } else {
+      notify(res.reason || 'Upgrade unavailable.');
+    }
+  };
+
+  const handleEquipCosmetic = (cosmeticId: string) => {
+    const preset = COSMETIC_PRESETS.find((c) => c.id === cosmeticId);
+    if (!preset) return;
+    const copy: JuggernautProfileState = {
+      ...profile,
+      unlockedCosmeticIds: [...profile.unlockedCosmeticIds],
+      equippedCosmeticByClass: { ...profile.equippedCosmeticByClass },
+    };
+    if (!copy.unlockedCosmeticIds.includes(cosmeticId)) {
+      if (copy.credits < preset.unlockCostCredits) {
+        notify(`Needs ${preset.unlockCostCredits} CR`);
+        return;
+      }
+      copy.credits -= preset.unlockCostCredits;
+      copy.unlockedCosmeticIds.push(cosmeticId);
+    }
+    copy.equippedCosmeticByClass[classId] = cosmeticId;
+    saveJuggernautProfile(copy);
+    setProfile(copy);
+    notify(`Applied ${preset.name}`);
+  };
+
+  const handleQueue = (isRanked: boolean) => {
+    networkClient.connect();
+    networkClient.joinJuggernautQueue(
+      `Pilot_${playerShipId}`,
+      variantId,
+      arenaId,
+      isRanked,
+      classId
+    );
+    setQueueStatus(
+      `Queued for ${isRanked ? 'Ranked' : 'Casual'} ${selectedVariant.name} (${selectedVariant.shortTag}) — AI fill enabled.`
+    );
+  };
+
+  const updateControlPref = <K extends keyof JuggernautProfileState['controls']>(
+    key: K,
+    value: JuggernautProfileState['controls'][K]
+  ) => {
+    const next: JuggernautProfileState = {
+      ...profile,
+      controls: { ...profile.controls, [key]: value },
+    };
+    saveJuggernautProfile(next);
+    setProfile(next);
+  };
+
+  const tabs: Array<{ id: HubTab; label: string; icon: React.ReactNode }> = [
+    { id: 'PLAY', label: 'Play', icon: <Play className="h-3.5 w-3.5" /> },
+    { id: 'CLASSES', label: '10 Classes', icon: <Crosshair className="h-3.5 w-3.5" /> },
+    { id: 'HANGAR', label: '3D Hangar', icon: <Sparkles className="h-3.5 w-3.5" /> },
+    { id: 'MULTIPLAYER', label: 'Multiplayer', icon: <Users className="h-3.5 w-3.5" /> },
+    { id: 'TRAINING', label: 'Training', icon: <Compass className="h-3.5 w-3.5" /> },
+    { id: 'CAREER', label: 'Career & Ranked', icon: <Trophy className="h-3.5 w-3.5" /> },
+    { id: 'CONTROLS', label: 'Controls', icon: <Sliders className="h-3.5 w-3.5" /> },
+  ];
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#020611]/88 backdrop-blur-xl animate-fadeIn font-ui select-none">
-      <div className="relative w-full max-w-4xl max-h-[92vh] overflow-y-auto vr-scroll vr-panel-crimson vr-cut-lg shadow-[0_24px_70px_rgba(239,68,68,0.24)] flex flex-col text-slate-100">
-        {/* Header Bar */}
-        <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-rose-500/25 bg-[#12060b]/95 sticky top-0 z-20">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 vr-cut-sm bg-rose-500/15 border border-rose-400/50 text-rose-300">
-              <ShieldAlert className="w-6 h-6" />
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#020612]/90 p-2 sm:p-4">
+      <div className="flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl border border-sky-400/25 bg-[#081226] text-slate-100 shadow-2xl">
+        {/* Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sky-400/15 bg-[#0b1833] px-4 py-3 sm:px-6">
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-[0.22em] text-sky-400">
+                Juggernaut Command Bridge
+              </span>
+              <span className="rounded-md border border-emerald-400/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                Spaceships Only
+              </span>
             </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[10px] font-mono font-black uppercase tracking-[0.22em] text-rose-400">
-                  TACTICAL COMBAT SECTOR
-                </span>
-                <span className="text-[10px] px-2 py-0.5 vr-cut-sm bg-rose-500/20 text-rose-200 font-mono border border-rose-500/35">
-                  8-SHIP ENGAGEMENT
-                </span>
-              </div>
-              <h2 className="text-lg sm:text-xl font-black italic tracking-wider text-white mt-0.5">
-                JUGGERNAUT SPACE COMBAT
-              </h2>
-            </div>
+            <h2 className="text-lg font-extrabold tracking-tight text-white sm:text-xl">
+              {selectedVariant.name} · {selectedClass.codename}
+            </h2>
           </div>
 
-          <button
-            onClick={() => {
-              sound.playMenuClick();
-              onClose();
-            }}
-            className="min-h-[38px] px-3.5 py-1.5 vr-cut-sm vr-panel text-xs font-mono font-bold text-slate-300 hover:text-white transition-all cursor-pointer whitespace-nowrap"
-          >
-            ESC / CLOSE
-          </button>
+          <div className="flex items-center gap-3">
+            <div className="hidden items-center gap-3 rounded-xl border border-sky-400/20 bg-[#060e20] px-3 py-1.5 text-xs sm:flex">
+              <span className="font-bold text-amber-300">{profile.credits.toLocaleString()} CR</span>
+              <span className="text-slate-600">|</span>
+              <span className="font-semibold text-sky-300">Lv.{profile.level}</span>
+              <span className="text-slate-600">|</span>
+              <span className="font-semibold text-purple-300">{profile.elo} MMR</span>
+            </div>
+            <button
+              onClick={onClose}
+              aria-label="Close Juggernaut Hub"
+              className="rounded-xl border border-slate-700 bg-slate-900/70 p-2 text-slate-300 hover:border-sky-400/50 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
-        <div className="p-5 sm:p-6 flex-1">
-          {/* STEP 1: MODE SELECTION */}
-          {step === 'MODE_SELECT' && (
-            <div className="space-y-6">
-              <div className="text-center max-w-xl mx-auto space-y-1.5">
-                <h3 className="text-lg font-black uppercase tracking-wider text-white">
-                  SELECT COMBAT ENGAGEMENT
-                </h3>
-                <p className="text-xs text-slate-400 font-sans">
-                  High-stakes 3D arena warfare. Command the armored Titan against a coordinated swarm, or survive against the ultimate predator.
-                </p>
-              </div>
+        {/* Nav Tabs */}
+        <div className="flex items-center gap-1 overflow-x-auto border-b border-sky-400/10 bg-[#060f22] px-3 py-2 sm:px-6">
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setTab(t.id)}
+              className={`flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                tab === t.id
+                  ? 'border border-sky-400/50 bg-sky-500/20 text-sky-200'
+                  : 'border border-transparent text-slate-400 hover:bg-slate-800/60 hover:text-white'
+              }`}
+            >
+              {t.icon}
+              {t.label}
+            </button>
+          ))}
+        </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                <div
-                  onClick={() => handleSelectMode('APEX_PREDATOR')}
-                  className="group relative cursor-pointer p-5 vr-cut-md vr-panel-crimson hover:border-rose-400 transition-all flex flex-col justify-between"
-                >
-                  <div className="space-y-3.5">
-                    <div className="flex items-center justify-between">
-                      <span className="px-2.5 py-1 vr-cut-sm bg-rose-500/20 text-rose-300 text-[10px] font-mono font-black uppercase tracking-wider border border-rose-500/35">
-                        MODE A
-                      </span>
-                      <div className="flex items-center gap-1.5 text-xs text-amber-300 font-mono tabular-nums">
-                        <Timer className="w-3.5 h-3.5 shrink-0" />
-                        <span>180 SECONDS</span>
-                      </div>
-                    </div>
+        {feedbackMsg && (
+          <div className="border-b border-emerald-400/20 bg-emerald-500/10 px-6 py-1.5 text-center text-xs font-semibold text-emerald-300">
+            {feedbackMsg}
+          </div>
+        )}
 
-                    <div>
-                      <h4 className="text-2xl font-black italic text-white group-hover:text-rose-300 transition-colors">
-                        APEX PREDATOR
-                      </h4>
-                      <p className="text-xs font-mono font-bold tracking-widest text-rose-400 uppercase mt-0.5">
-                        ONE TITAN. SEVEN HUNTERS.
-                      </p>
-                    </div>
-
-                    <p className="text-xs text-slate-300 leading-relaxed font-sans">
-                      One heavily armored Titan Juggernaut faces an aggressive wolfpack of seven agile Hunter fighters using kinetic cannons and radial shockwaves.
-                    </p>
-
-                    <div className="p-3 vr-cut-sm bg-[#040a18]/80 border border-white/10 space-y-2 text-xs font-mono tabular-nums">
-                      <div className="flex items-center justify-between">
-                        <span className="text-rose-300 font-bold flex items-center gap-1.5">
-                          <ShieldAlert className="w-3.5 h-3.5 shrink-0" /> 1x Juggernaut
-                        </span>
-                        <span className="text-slate-300">700 HP + 200 SHD</span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-cyan-300 font-bold flex items-center gap-1.5">
-                          <Users className="w-3.5 h-3.5 shrink-0" /> 7x Hunters
-                        </span>
-                        <span className="text-slate-300">100 HP + 50 SHD EACH</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="mt-5 flex items-center justify-between pt-4 border-t border-white/10">
-                    <span className="text-xs text-slate-400 font-mono">Play as Titan or Hunter</span>
-                    <button className="min-h-[38px] flex items-center gap-1.5 px-4 py-2 vr-cut-sm bg-rose-500 group-hover:bg-rose-400 text-white font-black text-xs uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap">
-                      <span>CHOOSE</span>
-                      <ChevronRight className="w-4 h-4 shrink-0" />
-                    </button>
+        {/* Content Body */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+          {/* ── PLAY TAB ────────────────────────────────────────────────── */}
+          {tab === 'PLAY' && (
+            <div className="grid gap-5 lg:grid-cols-3">
+              <div className="space-y-4 lg:col-span-2">
+                <div>
+                  <h3 className="mb-2 text-xs font-bold uppercase tracking-widest text-sky-300">
+                    Match Variants (7 Modes)
+                  </h3>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    {JUGGERNAUT_VARIANT_LIST.map((v) => {
+                      const active = v.id === variantId;
+                      return (
+                        <button
+                          key={v.id}
+                          onClick={() => {
+                            setVariantId(v.id);
+                            setArenaId(v.recommendedArenaId);
+                            setShrinking(v.shrinkingBoundaryDefault);
+                            setRole(v.teams[0].defaultRole);
+                          }}
+                          className={`rounded-2xl border p-3 text-left transition ${
+                            active
+                              ? 'border-sky-400 bg-sky-500/15'
+                              : 'border-slate-700/70 bg-[#0b1730] hover:border-sky-400/40'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-bold text-white">{v.name}</span>
+                            <div className="flex items-center gap-1">
+                              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">
+                                {v.shortTag}
+                              </span>
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                                  v.releaseStatus === 'RELEASED'
+                                    ? 'bg-emerald-500/20 text-emerald-300'
+                                    : 'bg-purple-500/20 text-purple-300'
+                                }`}
+                              >
+                                {v.releaseStatus === 'RELEASED' ? 'CORE' : 'NEW'}
+                              </span>
+                            </div>
+                          </div>
+                          <p className="mt-1 text-[11px] leading-snug text-slate-300">
+                            {v.description}
+                          </p>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
-                <div
-                  onClick={() => handleSelectMode('SWARM_HUNT')}
-                  className="group relative cursor-pointer p-5 vr-cut-md vr-panel-teal hover:border-emerald-400 transition-all flex flex-col justify-between"
+                <div>
+                  <h3 className="mb-2 text-xs font-bold uppercase tracking-widest text-sky-300">
+                    Space Arenas (5 Full-3D Sectors)
+                  </h3>
+                  <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-5">
+                    {JUGGERNAUT_ARENA_LIST.map((a) => (
+                      <button
+                        key={a.id}
+                        onClick={() => setArenaId(a.id)}
+                        className={`rounded-xl border p-2.5 text-left transition ${
+                          arenaId === a.id
+                            ? 'border-sky-400 bg-sky-500/15 text-white'
+                            : 'border-slate-700/70 bg-[#0b1730] text-slate-300 hover:border-sky-400/35'
+                        }`}
+                      >
+                        <div className="text-xs font-bold leading-tight">{a.name}</div>
+                        <div className="mt-0.5 text-[10px] text-slate-400">{a.subtitle}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Right Configuration Column */}
+              <div className="flex flex-col justify-between gap-4 rounded-2xl border border-sky-400/20 bg-[#060f22] p-4">
+                <div className="space-y-4">
+                  <div>
+                    <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                      Team / Role Selection
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {selectedVariant.teams.map((t) => (
+                        <button
+                          key={t.id}
+                          onClick={() => setRole(t.defaultRole)}
+                          className={`rounded-xl border px-2.5 py-2 text-xs font-bold transition ${
+                            role === t.defaultRole
+                              ? 'border-sky-400 bg-sky-500/20 text-white'
+                              : 'border-slate-700 bg-slate-900/60 text-slate-300'
+                          }`}
+                        >
+                          {t.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                      Fair AI Difficulty (Zero Stat Cheats)
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {AI_DIFFICULTY_LIST.map((d) => (
+                        <button
+                          key={d.id}
+                          onClick={() => setDifficulty(d.id)}
+                          className={`rounded-lg border px-2 py-1.5 text-[11px] font-bold ${
+                            difficulty === d.id
+                              ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                              : 'border-slate-700 bg-slate-900/60 text-slate-400'
+                          }`}
+                        >
+                          {d.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 rounded-xl border border-slate-800 bg-[#0a1428] p-3 text-xs">
+                    <label className="flex cursor-pointer items-center justify-between">
+                      <span className="text-slate-300">Ranked Match (MMR)</span>
+                      <input
+                        type="checkbox"
+                        checked={ranked && selectedVariant.allowRanked}
+                        disabled={!selectedVariant.allowRanked}
+                        onChange={(e) => setRanked(e.target.checked)}
+                        className="accent-sky-400"
+                      />
+                    </label>
+                    <label className="flex cursor-pointer items-center justify-between">
+                      <span className="text-slate-300">Shrinking Arena Zone</span>
+                      <input
+                        type="checkbox"
+                        checked={shrinking}
+                        onChange={(e) => setShrinking(e.target.checked)}
+                        className="accent-sky-400"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="rounded-xl border border-sky-400/20 bg-[#0a152b] p-3">
+                    <div className="text-[10px] uppercase tracking-wider text-sky-400">Active Ship</div>
+                    <div className="text-sm font-bold text-white">{selectedClass.name}</div>
+                    <div className="mt-1 text-[11px] text-slate-400">
+                      {selectedClass.transformationStages.length} Transform Stages ·{' '}
+                      {selectedClass.coreStats.maxHull} Hull · {selectedClass.coreStats.maxShieldTotal} Shield
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  onClick={() => launchMatch()}
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-sky-500 to-cyan-400 py-3.5 text-sm font-black uppercase tracking-wider text-slate-950 shadow-lg shadow-sky-500/25 transition hover:brightness-110"
                 >
-                  <div className="space-y-3.5">
-                    <div className="flex items-center justify-between">
-                      <span className="px-2.5 py-1 vr-cut-sm bg-emerald-500/20 text-emerald-300 text-[10px] font-mono font-black uppercase tracking-wider border border-emerald-500/35">
-                        MODE B
-                      </span>
-                      <div className="flex items-center gap-1.5 text-xs text-emerald-300 font-mono tabular-nums">
-                        <Timer className="w-3.5 h-3.5 shrink-0" />
-                        <span>180 SECONDS</span>
-                      </div>
-                    </div>
+                  <Play className="h-4 w-4 fill-current" />
+                  Launch Juggernaut Match
+                </button>
+              </div>
+            </div>
+          )}
 
+          {/* ── 10 CLASSES TAB ─────────────────────────────────────────── */}
+          {tab === 'CLASSES' && (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {SPACESHIP_CLASS_LIST.map((c) => {
+                const unlocked = profile.unlockedClassIds.includes(c.id);
+                const selected = c.id === classId;
+                const mastery = profile.masteryByClass[c.id];
+                return (
+                  <div
+                    key={c.id}
+                    className={`flex flex-col justify-between rounded-2xl border p-4 transition ${
+                      selected
+                        ? 'border-sky-400 bg-sky-500/15'
+                        : 'border-slate-700/70 bg-[#0b1730]'
+                    }`}
+                  >
                     <div>
-                      <h4 className="text-2xl font-black italic text-white group-hover:text-emerald-300 transition-colors">
-                        SWARM HUNT
-                      </h4>
-                      <p className="text-xs font-mono font-bold tracking-widest text-emerald-400 uppercase mt-0.5">
-                        SEVEN SURVIVORS. ONE BOSS.
-                      </p>
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="text-[10px] font-bold uppercase tracking-widest text-sky-400">
+                            {c.weightClass} · {c.codename}
+                          </div>
+                          <h4 className="text-sm font-extrabold text-white">{c.name}</h4>
+                        </div>
+                        {unlocked ? (
+                          <Check className="h-4 w-4 shrink-0 text-emerald-400" />
+                        ) : (
+                          <Lock className="h-4 w-4 shrink-0 text-amber-400" />
+                        )}
+                      </div>
+                      <p className="mt-1.5 text-[11px] text-slate-300">{c.tagline}</p>
+
+                      <div className="mt-3 grid grid-cols-5 gap-1 text-center text-[10px]">
+                        {[
+                          ['PWR', c.ratings.firepower],
+                          ['ARM', c.ratings.armor],
+                          ['SPD', c.ratings.speed],
+                          ['AGL', c.ratings.agility],
+                          ['UTL', c.ratings.utility],
+                        ].map(([lbl, val]) => (
+                          <div key={String(lbl)} className="rounded bg-[#060f22] p-1">
+                            <div className="text-slate-500">{lbl}</div>
+                            <div className="font-bold text-sky-200">{val}</div>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="mt-2.5 flex flex-wrap gap-1 text-[10px] text-slate-300">
+                        <span className="rounded bg-slate-800/80 px-1.5 py-0.5">
+                          {c.transformationStages.length} Stages
+                        </span>
+                        {c.hasRepairAbility && (
+                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-emerald-300">
+                            Repair
+                          </span>
+                        )}
+                        {c.hasDefensiveDrones && (
+                          <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-cyan-300">
+                            Drones
+                          </span>
+                        )}
+                        {c.hasCloak && (
+                          <span className="rounded bg-purple-500/15 px-1.5 py-0.5 text-purple-300">
+                            Cloak
+                          </span>
+                        )}
+                      </div>
                     </div>
 
-                    <p className="text-xs text-slate-300 leading-relaxed font-sans">
-                      Seven survivor vessels withstand a deadly Boss Hunter using energy cloaks, proximity plasma traps, and field-revive mechanics.
-                    </p>
-
-                    <div className="p-3 vr-cut-sm bg-[#040a18]/80 border border-white/10 space-y-2 text-xs font-mono tabular-nums">
-                      <div className="flex items-center justify-between">
-                        <span className="text-rose-300 font-bold flex items-center gap-1.5">
-                          <Skull className="w-3.5 h-3.5 shrink-0" /> 1x Boss Hunter
-                        </span>
-                        <span className="text-slate-300">1,000 HP + 300 SHD</span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-emerald-300 font-bold flex items-center gap-1.5">
-                          <Sparkles className="w-3.5 h-3.5 shrink-0" /> 7x Survivors
-                        </span>
-                        <span className="text-slate-300">80 HP + 40 SHD</span>
-                      </div>
+                    <div className="mt-3 flex gap-2">
+                      {unlocked ? (
+                        <>
+                          <button
+                            onClick={() => setClassId(c.id)}
+                            className={`flex-1 rounded-xl py-1.5 text-xs font-bold ${
+                              selected
+                                ? 'bg-sky-500 text-slate-950'
+                                : 'border border-sky-400/40 text-sky-200 hover:bg-sky-500/15'
+                            }`}
+                          >
+                            {selected ? 'Equipped' : 'Select'}
+                          </button>
+                          <button
+                            onClick={() => handleUpgradeClass(c.id)}
+                            className="flex items-center gap-1 rounded-xl border border-amber-400/40 px-2.5 py-1.5 text-[11px] font-bold text-amber-300 hover:bg-amber-500/15"
+                          >
+                            <Wrench className="h-3 w-3" />
+                            T{mastery?.upgradeLevel ?? 0}
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          onClick={() => handleUnlockClass(c.id)}
+                          className="w-full rounded-xl bg-amber-500/20 py-1.5 text-xs font-bold text-amber-300 hover:bg-amber-500/30"
+                        >
+                          Unlock · {c.unlockCostCredits} CR (Lv.{c.unlockLevelRequired})
+                        </button>
+                      )}
                     </div>
                   </div>
+                );
+              })}
+            </div>
+          )}
 
-                  <div className="mt-5 flex items-center justify-between pt-4 border-t border-white/10">
-                    <span className="text-xs text-slate-400 font-mono">Play as Boss or Survivor</span>
-                    <button className="min-h-[38px] flex items-center gap-1.5 px-4 py-2 vr-cut-sm bg-emerald-500 group-hover:bg-emerald-400 text-[#020611] font-black text-xs uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap">
-                      <span>CHOOSE</span>
-                      <ChevronRight className="w-4 h-4 shrink-0" />
+          {/* ── 3D HANGAR & COSMETICS TAB ──────────────────────────────── */}
+          {tab === 'HANGAR' && (
+            <div className="grid gap-5 lg:grid-cols-5">
+              <div className="space-y-3 lg:col-span-3">
+                <JuggernautHangarPreview
+                  classId={classId}
+                  cosmeticId={equippedCosmeticId}
+                  stageIndex={previewStage}
+                  heightClass="h-72 sm:h-80"
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                    Transformation Preview:
+                  </span>
+                  {selectedClass.transformationStages.map((s) => (
+                    <button
+                      key={s.stage}
+                      onClick={() => setPreviewStage(s.stage)}
+                      className={`rounded-xl border px-3 py-1 text-xs font-bold ${
+                        previewStage === s.stage
+                          ? 'border-purple-400 bg-purple-500/25 text-purple-200'
+                          : 'border-slate-700 bg-slate-900/60 text-slate-400'
+                      }`}
+                    >
+                      {s.code}: {s.name}
                     </button>
+                  ))}
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {(['PRIMARY', 'SECONDARY', 'SPECIAL', 'SIGNATURE'] as const).map((slot) => {
+                    const w = selectedClass.weapons[slot];
+                    return (
+                      <div key={slot} className="rounded-xl border border-slate-800 bg-[#0b1730] p-2.5 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-sky-300">{slot}</span>
+                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-amber-300">
+                            {w.keyLabel}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 font-bold text-white">{w.name}</div>
+                        <div className="text-[10px] text-slate-400">
+                          {w.delivery} · DMG {w.damage} · RNG {w.range}m
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-3 lg:col-span-2">
+                <div className="rounded-2xl border border-sky-400/20 bg-[#060f22] p-4">
+                  <div className="text-xs font-bold uppercase tracking-wider text-sky-300">
+                    Hull Cosmetics (Zero Stat Advantage)
                   </div>
+                  <div className="mt-3 space-y-2">
+                    {COSMETIC_PRESETS.map((preset) => {
+                      const owned = profile.unlockedCosmeticIds.includes(preset.id);
+                      const active = equippedCosmeticId === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          onClick={() => handleEquipCosmetic(preset.id)}
+                          className={`flex w-full items-center justify-between rounded-xl border p-2.5 text-left transition ${
+                            active
+                              ? 'border-sky-400 bg-sky-500/20'
+                              : 'border-slate-800 bg-[#0b1730] hover:border-sky-400/40'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5">
+                            <span
+                              className="h-6 w-6 rounded-lg border border-white/20"
+                              style={{ background: `linear-gradient(135deg, ${preset.primaryColor}, ${preset.accentColor})` }}
+                            />
+                            <div>
+                              <div className="text-xs font-bold text-white">{preset.name}</div>
+                              <div className="text-[10px] text-slate-400">
+                                {preset.finish} · {preset.victoryAnimation}
+                              </div>
+                            </div>
+                          </div>
+                          <span className="text-[10px] font-bold text-emerald-300">
+                            {active ? 'ACTIVE' : owned ? 'OWNED' : `${preset.unlockCostCredits} CR`}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                {classMastery && (
+                  <div className="rounded-2xl border border-slate-800 bg-[#0b1730] p-4 text-xs">
+                    <div className="font-bold text-sky-300">{selectedClass.codename} Mastery</div>
+                    <div className="mt-2 grid grid-cols-3 gap-2 text-center">
+                      <div className="rounded bg-[#060f22] p-2">
+                        <div className="text-slate-500">Lvl</div>
+                        <div className="font-bold text-white">{classMastery.level}</div>
+                      </div>
+                      <div className="rounded bg-[#060f22] p-2">
+                        <div className="text-slate-500">Wins</div>
+                        <div className="font-bold text-emerald-300">{classMastery.wins}</div>
+                      </div>
+                      <div className="rounded bg-[#060f22] p-2">
+                        <div className="text-slate-500">Kills</div>
+                        <div className="font-bold text-amber-300">{classMastery.kills}</div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ── MULTIPLAYER & MATCHMAKING TAB ──────────────────────────── */}
+          {tab === 'MULTIPLAYER' && (
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="space-y-3 rounded-2xl border border-sky-400/20 bg-[#0b1730] p-5">
+                <h3 className="text-sm font-extrabold text-white">Online Matchmaking (Up to 8 Ships)</h3>
+                <p className="text-xs text-slate-300">
+                  Joins live WebSocket rooms hosted on this server with automatic AI slot fill so matches launch immediately.
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => handleQueue(false)}
+                    className="flex-1 rounded-xl bg-sky-500 py-2.5 text-xs font-black text-slate-950 hover:brightness-110"
+                  >
+                    Quick Match (Casual)
+                  </button>
+                  <button
+                    onClick={() => handleQueue(true)}
+                    disabled={!selectedVariant.allowRanked}
+                    className="flex-1 rounded-xl border border-purple-400/50 bg-purple-500/20 py-2.5 text-xs font-black text-purple-200 hover:bg-purple-500/30 disabled:opacity-40"
+                  >
+                    Ranked Queue
+                  </button>
+                </div>
+                {queueStatus && (
+                  <div className="rounded-xl border border-sky-400/30 bg-sky-500/10 p-3 text-xs text-sky-200">
+                    {queueStatus}
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-3 rounded-2xl border border-slate-700/70 bg-[#0b1730] p-5">
+                <h3 className="text-sm font-extrabold text-white">Custom Private Room</h3>
+                <p className="text-xs text-slate-300">
+                  Create or enter a 6-character code for friends. Note: dedicated regional game servers and WebRTC voice chat require external hosting infrastructure.
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    value={roomCode}
+                    onChange={(e) => setRoomCode(e.target.value.toUpperCase().slice(0, 6))}
+                    placeholder="ROOM CODE"
+                    className="flex-1 rounded-xl border border-slate-700 bg-[#060f22] px-3 py-2 text-xs font-bold tracking-widest text-white outline-none focus:border-sky-400"
+                  />
+                  <button
+                    onClick={() => {
+                      if (roomCode.length < 4) return notify('Enter a valid room code');
+                      launchMatch({ isMultiplayer: true, customRoomCode: roomCode });
+                    }}
+                    className="rounded-xl border border-sky-400/50 bg-sky-500/20 px-4 py-2 text-xs font-bold text-sky-200"
+                  >
+                    Join
+                  </button>
+                </div>
+                <button
+                  onClick={() => launchMatch({ isMultiplayer: false })}
+                  className="w-full rounded-xl border border-emerald-400/40 bg-emerald-500/15 py-2 text-xs font-bold text-emerald-200"
+                >
+                  Start Instant 8-Ship AI Match
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* ── TRAINING CENTRE TAB ────────────────────────────────────── */}
+          {tab === 'TRAINING' && (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {TRAINING_MODULES.map((m) => (
+                <div
+                  key={m.id}
+                  className="flex flex-col justify-between rounded-2xl border border-slate-700/70 bg-[#0b1730] p-4"
+                >
+                  <div>
+                    <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider">
+                      <span className="text-cyan-300">{m.category}</span>
+                      <span className="text-slate-400">{m.durationHint}</span>
+                    </div>
+                    <h4 className="mt-1 text-sm font-bold text-white">{m.title}</h4>
+                    <p className="mt-1 text-[11px] text-slate-300">{m.description}</p>
+                  </div>
+                  <button
+                    onClick={() => launchTraining(m.id)}
+                    className="mt-3 rounded-xl border border-sky-400/40 bg-sky-500/15 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-500/25"
+                  >
+                    Launch Module
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* ── CAREER, RANKED & REPLAYS TAB ───────────────────────────── */}
+          {tab === 'CAREER' && (
+            <div className="grid gap-4 lg:grid-cols-2">
+              <div className="space-y-4">
+                <div className="rounded-2xl border border-sky-400/20 bg-[#0b1730] p-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-sky-300">
+                      {JUGGERNAUT_SEASON_INFO.name}
+                    </span>
+                    <span className="text-sm font-black text-purple-300">{profile.elo} MMR</span>
+                  </div>
+                  <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className="h-full bg-sky-400"
+                      style={{ width: `${Math.min(100, (profile.xp / getXpForLevel(profile.level)) * 100)}%` }}
+                    />
+                  </div>
+                  <div className="mt-2 grid grid-cols-4 gap-2 text-center text-[11px]">
+                    <div className="rounded bg-[#060f22] p-2">
+                      <div className="text-slate-500">Matches</div>
+                      <div className="font-bold text-white">{profile.totalMatches}</div>
+                    </div>
+                    <div className="rounded bg-[#060f22] p-2">
+                      <div className="text-slate-500">Wins</div>
+                      <div className="font-bold text-emerald-300">{profile.totalWins}</div>
+                    </div>
+                    <div className="rounded bg-[#060f22] p-2">
+                      <div className="text-slate-500">Kills</div>
+                      <div className="font-bold text-amber-300">{profile.totalKills}</div>
+                    </div>
+                    <div className="rounded bg-[#060f22] p-2">
+                      <div className="text-slate-500">Peak MMR</div>
+                      <div className="font-bold text-purple-300">{profile.peakElo}</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-slate-800 bg-[#0b1730] p-4">
+                  <div className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-300">
+                    <Award className="h-3.5 w-3.5" /> Achievements
+                  </div>
+                  <div className="grid gap-1.5 sm:grid-cols-2">
+                    {JUGGERNAUT_ACHIEVEMENTS.map((a) => {
+                      const unlocked = profile.unlockedAchievementIds.includes(a.id);
+                      return (
+                        <div
+                          key={a.id}
+                          className={`rounded-xl border p-2 text-[11px] ${
+                            unlocked
+                              ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-200'
+                              : 'border-slate-800 bg-[#060f22] text-slate-400'
+                          }`}
+                        >
+                          <div className="font-bold">{a.title}</div>
+                          <div className="text-[10px] opacity-80">{a.description}</div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                <div className="rounded-2xl border border-slate-800 bg-[#0b1730] p-4">
+                  <div className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-purple-300">
+                    <Film className="h-3.5 w-3.5" /> Saved Match Replays ({profile.savedReplays.length})
+                  </div>
+                  {profile.savedReplays.length === 0 ? (
+                    <div className="text-xs text-slate-400">Complete a match to auto-save its replay snapshot.</div>
+                  ) : (
+                    <div className="space-y-2">
+                      {profile.savedReplays.map((rep) => (
+                        <div
+                          key={rep.id}
+                          className="flex items-center justify-between rounded-xl border border-slate-800 bg-[#060f22] px-3 py-2 text-xs"
+                        >
+                          <div>
+                            <div className="font-bold text-white">{rep.variantId} · {rep.arenaId}</div>
+                            <div className="text-[10px] text-slate-400">
+                              {rep.durationSec}s · {rep.highlights.length} highlights
+                            </div>
+                          </div>
+                          <button
+                            onClick={() => launchReplay(rep)}
+                            className="rounded-lg bg-purple-500/25 px-3 py-1 text-[11px] font-bold text-purple-200"
+                          >
+                            Watch
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-2xl border border-slate-800 bg-[#0b1730] p-4">
+                  <div className="mb-2 text-xs font-bold uppercase tracking-wider text-sky-300">
+                    Server Ranked Leaderboard
+                  </div>
+                  {leaderboard.length === 0 ? (
+                    <div className="text-xs text-slate-400">No ranked entries recorded yet.</div>
+                  ) : (
+                    <div className="space-y-1 text-xs">
+                      {leaderboard.slice(0, 8).map((row, idx) => (
+                        <div
+                          key={row.pilot_id}
+                          className="flex items-center justify-between rounded-lg bg-[#060f22] px-3 py-1.5"
+                        >
+                          <span className="font-bold text-slate-200">
+                            #{idx + 1} {row.pilot_name}
+                          </span>
+                          <span className="font-bold text-sky-300">{row.elo} MMR</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
           )}
 
-          {/* STEP 2: ROLE ASSIGNMENT & BRIEFING */}
-          {step === 'ROLE_ASSIGN' && (
-            <div className="space-y-5">
-              <div className="flex items-center justify-between">
-                <button
-                  onClick={() => {
-                    sound.playMenuClick();
-                    setStep('MODE_SELECT');
-                  }}
-                  className="min-h-[38px] px-3 py-1.5 vr-cut-sm vr-panel flex items-center gap-1.5 text-xs font-mono text-slate-300 hover:text-white transition-colors cursor-pointer"
-                >
-                  <ArrowLeft className="w-4 h-4 shrink-0" />
-                  <span>BACK TO MODES</span>
-                </button>
-                <div className="text-xs font-mono text-slate-400">
-                  SECTOR: <span className="text-amber-300 font-bold">ORBITAL ARENA EPSILON-7</span>
-                </div>
-              </div>
-
-              <div>
-                <h3 className="text-xs font-mono font-black uppercase tracking-wider text-slate-300 mb-3">
-                  CHOOSE YOUR ROLE & SHIP ASSIGNMENT
-                </h3>
-
-                {selectedMode === 'APEX_PREDATOR' ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <button
-                      onClick={() => {
-                        sound.playMenuClick();
-                        setSelectedRole('JUGGERNAUT');
-                      }}
-                      className={`p-4 vr-cut-md border text-left transition-all cursor-pointer ${
-                        selectedRole === 'JUGGERNAUT'
-                          ? 'bg-rose-950/60 border-rose-400 shadow-[0_0_20px_rgba(239,68,68,0.28)]'
-                          : 'bg-[#040a18]/75 border-slate-800 hover:border-slate-600 text-slate-400'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-xs font-black uppercase text-rose-300 flex items-center gap-1.5">
-                          <ShieldAlert className="w-4 h-4 shrink-0" /> TITAN JUGGERNAUT
-                        </span>
-                        {selectedRole === 'JUGGERNAUT' && (
-                          <span className="text-[10px] px-2 py-0.5 vr-cut-sm bg-rose-500 text-white font-mono font-bold">
-                            SELECTED
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-slate-300 leading-relaxed font-sans">
-                        Command the armored colossus. Heavy 45 DMG cannon, radial shockwave pushback, and Bulwark shield overcharge.
-                      </p>
-                    </button>
-
-                    <button
-                      onClick={() => {
-                        sound.playMenuClick();
-                        setSelectedRole('HUNTER');
-                      }}
-                      className={`p-4 vr-cut-md border text-left transition-all cursor-pointer ${
-                        selectedRole === 'HUNTER'
-                          ? 'bg-cyan-950/60 border-cyan-400 shadow-[0_0_20px_rgba(0,240,255,0.25)]'
-                          : 'bg-[#040a18]/75 border-slate-800 hover:border-slate-600 text-slate-400'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-xs font-black uppercase text-cyan-300 flex items-center gap-1.5">
-                          <Users className="w-4 h-4 shrink-0" /> SWARM HUNTER
-                        </span>
-                        {selectedRole === 'HUNTER' && (
-                          <span className="text-[10px] px-2 py-0.5 vr-cut-sm bg-cyan-400 text-[#020611] font-mono font-bold">
-                            SELECTED
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-slate-300 leading-relaxed font-sans">
-                        Fly as 1 of 7 agile fighters. Coordinate with 6 AI wingmen, use warp boost evasions, and chip down the Titan.
-                      </p>
-                    </button>
+          {/* ── CONTROLS & AUDIO TAB ───────────────────────────────────── */}
+          {tab === 'CONTROLS' && (
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="space-y-3 rounded-2xl border border-slate-800 bg-[#0b1730] p-4 text-xs">
+                <h3 className="text-sm font-extrabold text-white">Input & Mobile Touch</h3>
+                <label className="block">
+                  <div className="mb-1 flex justify-between">
+                    <span>Aim Sensitivity</span>
+                    <span className="text-sky-300">{profile.controls.sensitivity.toFixed(1)}x</span>
                   </div>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <button
-                      onClick={() => {
-                        sound.playMenuClick();
-                        setSelectedRole('SURVIVOR');
-                      }}
-                      className={`p-4 vr-cut-md border text-left transition-all cursor-pointer ${
-                        selectedRole === 'SURVIVOR'
-                          ? 'bg-emerald-950/60 border-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.25)]'
-                          : 'bg-[#040a18]/75 border-slate-800 hover:border-slate-600 text-slate-400'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-xs font-black uppercase text-emerald-300 flex items-center gap-1.5">
-                          <Sparkles className="w-4 h-4 shrink-0" /> SURVIVOR FIGHTER
-                        </span>
-                        {selectedRole === 'SURVIVOR' && (
-                          <span className="text-[10px] px-2 py-0.5 vr-cut-sm bg-emerald-400 text-[#020611] font-mono font-bold">
-                            SELECTED
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-slate-300 leading-relaxed font-sans">
-                        Agile survival ship. Deploy holographic decoys, plant plasma slowdown traps, and revive disabled squadmates.
-                      </p>
-                    </button>
-
-                    <button
-                      onClick={() => {
-                        sound.playMenuClick();
-                        setSelectedRole('BOSS');
-                      }}
-                      className={`p-4 vr-cut-md border text-left transition-all cursor-pointer ${
-                        selectedRole === 'BOSS'
-                          ? 'bg-rose-950/60 border-rose-400 shadow-[0_0_20px_rgba(239,68,68,0.28)]'
-                          : 'bg-[#040a18]/75 border-slate-800 hover:border-slate-600 text-slate-400'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-xs font-black uppercase text-rose-300 flex items-center gap-1.5">
-                          <Skull className="w-4 h-4 shrink-0" /> BOSS HUNTER
-                        </span>
-                        {selectedRole === 'BOSS' && (
-                          <span className="text-[10px] px-2 py-0.5 vr-cut-sm bg-rose-500 text-white font-mono font-bold">
-                            SELECTED
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-slate-300 leading-relaxed font-sans">
-                        Unleash devastation with 1,000 HP. Rocket lunge at isolated prey and trigger Nova Annihilation area blasts.
-                      </p>
-                    </button>
+                  <input
+                    type="range"
+                    min={0.3}
+                    max={2.5}
+                    step={0.1}
+                    value={profile.controls.sensitivity}
+                    onChange={(e) => updateControlPref('sensitivity', Number(e.target.value))}
+                    className="w-full accent-sky-400"
+                  />
+                </label>
+                <label className="block">
+                  <div className="mb-1 flex justify-between">
+                    <span>Mobile Button Scale</span>
+                    <span className="text-sky-300">{profile.controls.mobileButtonScale.toFixed(1)}x</span>
                   </div>
-                )}
-              </div>
-
-              {/* Combat Briefing */}
-              <div className="p-4 vr-cut-md vr-panel space-y-3">
-                <h4 className="text-xs font-mono font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
-                  <Zap className="w-3.5 h-3.5 shrink-0" /> ROLE WEAPONRY & ABILITIES BRIEFING
-                </h4>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                  {selectedRole === 'JUGGERNAUT' && (
-                    <>
-                      <div className="p-3 vr-cut-sm bg-[#040a18]/80 border border-white/10">
-                        <span className="font-bold text-rose-300 font-mono">[E] RADIAL SHOCKWAVE</span>
-                        <p className="text-slate-300 text-[11px] mt-1 font-sans">
-                          Pushes away all enemy vessels in 180m radius, dealing 75 kinetic damage. (14s Cooldown)
-                        </p>
-                      </div>
-                      <div className="p-3 vr-cut-sm bg-[#040a18]/80 border border-white/10">
-                        <span className="font-bold text-amber-300 font-mono">[Q] TITAN BULWARK SHIELD</span>
-                        <p className="text-slate-300 text-[11px] mt-1 font-sans">
-                          Overcharges shields by +180 and boosts cannon fire rate by +35% for 7 seconds. (20s Cooldown)
-                        </p>
-                      </div>
-                    </>
-                  )}
-
-                  {selectedRole === 'HUNTER' && (
-                    <>
-                      <div className="p-3 vr-cut-sm bg-[#040a18]/80 border border-white/10">
-                        <span className="font-bold text-cyan-300 font-mono">[SHIFT] WARP BOOST DASH</span>
-                        <p className="text-slate-300 text-[11px] mt-1 font-sans">
-                          Instant kinetic velocity surge to evade Titan cannons and flank rear engines. (8s Cooldown)
-                        </p>
-                      </div>
-                      <div className="p-3 vr-cut-sm bg-[#040a18]/80 border border-white/10">
-                        <span className="font-bold text-slate-200 font-mono">[SPACE / F] DUAL PLASMA REPEATERS</span>
-                        <p className="text-slate-300 text-[11px] mt-1 font-sans">
-                          Rapid-fire 12 DMG lasers. Focus fire with AI allies for maximum attrition.
-                        </p>
-                      </div>
-                    </>
-                  )}
-
-                  {selectedRole === 'SURVIVOR' && (
-                    <>
-                      <div className="p-3 vr-cut-sm bg-[#040a18]/80 border border-white/10">
-                        <span className="font-bold text-emerald-300 font-mono">[Q] ENERGY CLOAK & DECOY</span>
-                        <p className="text-slate-300 text-[11px] mt-1 font-sans">
-                          Drops hologram decoy and cloaks ship for 4 seconds, shaking off Boss pursuit. (15s Cooldown)
-                        </p>
-                      </div>
-                      <div className="p-3 vr-cut-sm bg-[#040a18]/80 border border-white/10">
-                        <span className="font-bold text-emerald-300 font-mono">[E] PLASMA PROXIMITY MINE</span>
-                        <p className="text-slate-300 text-[11px] mt-1 font-sans">
-                          Plants glowing mine that detonates for 130 DMG and slows Boss speed by 45%. (16s Cooldown)
-                        </p>
-                      </div>
-                      <div className="p-3 vr-cut-sm bg-[#040a18]/80 border border-white/10 md:col-span-2">
-                        <span className="font-bold text-emerald-300 font-mono">FIELD REVIVE MECHANIC</span>
-                        <p className="text-slate-300 text-[11px] mt-1 font-sans">
-                          Disabled teammates enter a drifting beacon state. Fly within 30m for 3 seconds to restore them!
-                        </p>
-                      </div>
-                    </>
-                  )}
-
-                  {selectedRole === 'BOSS' && (
-                    <>
-                      <div className="p-3 vr-cut-sm bg-[#040a18]/80 border border-white/10">
-                        <span className="font-bold text-rose-300 font-mono">[SHIFT] PREDATOR LUNGE</span>
-                        <p className="text-slate-300 text-[11px] mt-1 font-sans">
-                          Massive forward rocket burst to close distance on escaping survivors. (10s Cooldown)
-                        </p>
-                      </div>
-                      <div className="p-3 vr-cut-sm bg-[#040a18]/80 border border-white/10">
-                        <span className="font-bold text-rose-400 font-mono">[E] NOVA ANNIHILATION</span>
-                        <p className="text-slate-300 text-[11px] mt-1 font-sans">
-                          360-degree expanding red sphere dealing 90 area damage to all nearby ships. (18s Cooldown)
-                        </p>
-                      </div>
-                    </>
-                  )}
+                  <input
+                    type="range"
+                    min={0.7}
+                    max={1.4}
+                    step={0.1}
+                    value={profile.controls.mobileButtonScale}
+                    onChange={(e) => updateControlPref('mobileButtonScale', Number(e.target.value))}
+                    className="w-full accent-sky-400"
+                  />
+                </label>
+                <label className="flex items-center justify-between">
+                  <span>Invert Pitch</span>
+                  <input
+                    type="checkbox"
+                    checked={profile.controls.invertPitch}
+                    onChange={(e) => updateControlPref('invertPitch', e.target.checked)}
+                    className="accent-sky-400"
+                  />
+                </label>
+                <div className="rounded-xl bg-[#060f22] p-3 text-[11px] text-slate-300">
+                  <div className="mb-1 font-bold text-sky-300">Default Bindings (Gamepad Supported)</div>
+                  WASD Move · U/J Alt · Shift Boost · X Brake · Space/LMB Primary · F/RMB Secondary · E Special · Q Signature · T Transform · Z/C Barrel Roll · V Evade · R Countermeasure · B Emergency Power · 1–4 Reactor Split
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 p-4 vr-cut-md vr-panel text-xs">
-                <div className="space-y-1">
-                  <span className="font-mono font-black text-cyan-300 uppercase tracking-wider block">
-                    SOLID CIRCULAR ARENA PLATFORM
-                  </span>
-                  <p className="text-[11px] text-slate-300 leading-relaxed font-sans">
-                    1,450m radius heavy titanium combat disk (65m thickness). Full 3D dogfighting above the deck with real surface collision.
-                  </p>
-                </div>
-                <div className="space-y-1">
-                  <span className="font-mono font-black text-amber-300 uppercase tracking-wider block">
-                    FLIGHT CONTROLLER & JOYSTICK
-                  </span>
-                  <p className="text-[11px] text-slate-300 leading-relaxed font-sans">
-                    Drag the on-screen <strong className="text-cyan-300">Vector Flight Stick</strong> (bottom-left) or use{' '}
-                    <strong className="text-white">WASD / Arrows</strong>. Fire with [Space] and Boost with [Shift].
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-4 p-4 vr-cut-sm bg-[#040a18]/80 border border-white/10 text-xs">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-slate-400 font-mono font-bold uppercase mr-1">AI DIFFICULTY:</span>
-                  {(['STANDARD', 'VETERAN', 'ELITE'] as const).map((diff) => (
-                    <button
-                      key={diff}
-                      onClick={() => setDifficulty(diff)}
-                      className={`min-h-[36px] px-3 py-1 vr-cut-sm font-mono font-black transition-all cursor-pointer whitespace-nowrap ${
-                        difficulty === diff
-                          ? 'bg-amber-400 text-[#020611]'
-                          : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
-                      }`}
-                    >
-                      {diff}
-                    </button>
-                  ))}
-                </div>
-
-                {selectedMode === 'SWARM_HUNT' && (
-                  <label className="flex items-center gap-2 cursor-pointer text-slate-300 font-mono">
-                    <input
-                      type="checkbox"
-                      checked={shrinkingBoundary}
-                      onChange={(e) => setShrinkingBoundary(e.target.checked)}
-                      className="accent-emerald-400 w-4 h-4"
-                    />
-                    <span>SHRINKING BOUNDARY IN FINAL 60S</span>
-                  </label>
-                )}
-              </div>
-
-              <div className="flex items-center justify-between pt-4 border-t border-white/10">
-                <button
-                  onClick={() => {
-                    sound.playMenuClick();
-                    onClose();
-                  }}
-                  className="min-h-[42px] px-5 py-2.5 vr-cut-sm vr-panel text-slate-300 hover:text-white font-bold text-xs uppercase transition-all cursor-pointer whitespace-nowrap"
-                >
-                  CANCEL
-                </button>
-
-                <button
-                  onClick={handleLaunch}
-                  className="min-h-[44px] flex items-center gap-2 px-8 py-2.5 vr-cut-sm bg-gradient-to-r from-rose-500 to-amber-500 hover:from-rose-400 hover:to-amber-400 text-white font-black text-sm uppercase tracking-wider active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap"
-                >
-                  <Play className="w-4 h-4 fill-white shrink-0" />
-                  <span>START MATCH</span>
-                </button>
+              <div className="space-y-3 rounded-2xl border border-slate-800 bg-[#0b1730] p-4 text-xs">
+                <h3 className="text-sm font-extrabold text-white">Procedural Combat Audio</h3>
+                <label className="block">
+                  <div className="mb-1 flex justify-between">
+                    <span>Weapons & Alert SFX</span>
+                    <span className="text-sky-300">{Math.round(profile.controls.sfxVolume * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={profile.controls.sfxVolume}
+                    onChange={(e) => updateControlPref('sfxVolume', Number(e.target.value))}
+                    className="w-full accent-sky-400"
+                  />
+                </label>
+                <label className="block">
+                  <div className="mb-1 flex justify-between">
+                    <span>Class Engine Hum</span>
+                    <span className="text-sky-300">{Math.round(profile.controls.engineHumVolume * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={profile.controls.engineHumVolume}
+                    onChange={(e) => updateControlPref('engineHumVolume', Number(e.target.value))}
+                    className="w-full accent-sky-400"
+                  />
+                </label>
+                <label className="flex items-center justify-between">
+                  <span>Mute Juggernaut Audio</span>
+                  <input
+                    type="checkbox"
+                    checked={profile.controls.muted}
+                    onChange={(e) => updateControlPref('muted', e.target.checked)}
+                    className="accent-sky-400"
+                  />
+                </label>
               </div>
             </div>
           )}

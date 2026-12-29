@@ -20,6 +20,7 @@ export class GameNetworkClient {
   private lastPingSent: number = 0;
 
   public playerId: string = '';
+  public roomId: string | null = null;
   public ping: number = 0;
   public isConnected: boolean = false;
 
@@ -28,6 +29,8 @@ export class GameNetworkClient {
   public onCountdownTick: ((count: number) => void) | null = null;
   public onRaceStarted: ((room: RoomState) => void) | null = null;
   public onRaceStateSync: ((players: Record<string, PlayerInfo>) => void) | null = null;
+  public onPlayerLifeUpdated: ((payload: { playerId: string; eventId?: string; reason?: string; lifeState: { lives: number; maxLives: number; startingLives: number; livesConsumed: number; isEliminated: boolean } }) => void) | null = null;
+  public onPlayerEliminated: ((payload: { playerId: string; eventId?: string; reason?: string; lifeState: { lives: number; maxLives: number; startingLives: number; livesConsumed: number; isEliminated: boolean } }) => void) | null = null;
   public onPlayerFinished: ((results: RaceResult[]) => void) | null = null;
   public onRaceFinished: ((results: RaceResult[]) => void) | null = null;
   public onError: ((msg: string) => void) | null = null;
@@ -124,6 +127,7 @@ export class GameNetworkClient {
       case 'ROOM_UPDATED':
         if (msg.playerId) this.playerId = msg.playerId;
         if (msg.room) {
+          this.roomId = msg.room.code || msg.room.id || this.roomId;
           this.onRoomUpdate?.(msg.room);
         }
         break;
@@ -136,6 +140,7 @@ export class GameNetworkClient {
 
       case 'RACE_STARTED':
         if (msg.room) {
+          this.roomId = msg.room.code || msg.room.id || this.roomId;
           this.onRaceStarted?.(msg.room);
         }
         break;
@@ -143,6 +148,28 @@ export class GameNetworkClient {
       case 'RACE_STATE_SYNC':
         if (msg.players) {
           this.onRaceStateSync?.(msg.players);
+        }
+        break;
+
+      case 'PLAYER_LIFE_UPDATED':
+        if (msg.playerId && msg.lifeState) {
+          this.onPlayerLifeUpdated?.({
+            playerId: msg.playerId,
+            eventId: msg.eventId,
+            reason: msg.reason,
+            lifeState: msg.lifeState,
+          });
+        }
+        break;
+
+      case 'PLAYER_ELIMINATED':
+        if (msg.playerId && msg.lifeState) {
+          this.onPlayerEliminated?.({
+            playerId: msg.playerId,
+            eventId: msg.eventId,
+            reason: msg.reason,
+            lifeState: msg.lifeState,
+          });
         }
         break;
 
@@ -313,12 +340,36 @@ export class GameNetworkClient {
     this.send({ type: 'PLAYER_UPDATE', raceState });
   }
 
+  public sendLifeLost(eventId: string, reason: string) {
+    this.send({ type: 'LIFE_LOST', eventId, reason, timestamp: Date.now() });
+  }
+
   public restartRace() {
     this.send({ type: 'RESTART_RACE' });
   }
 
   public leaveRoom() {
+    this.roomId = null;
     this.send({ type: 'LEAVE_ROOM' });
+  }
+
+  public joinJuggernautQueue(name: string, variantId: string, arenaId: string, ranked: boolean, classId: string) {
+    this.send({
+      type: 'JUGGERNAUT_QUEUE',
+      name,
+      variantId,
+      arenaId,
+      ranked,
+      shipId: classId,
+    } as any);
+  }
+
+  public sendJuggernautChat(text: string, teamOnly = false) {
+    this.send({
+      type: 'JUGGERNAUT_CHAT',
+      text,
+      teamOnly,
+    } as any);
   }
 }
 

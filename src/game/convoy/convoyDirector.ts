@@ -38,6 +38,7 @@ import {
   getConvoyShipDef,
 } from './convoyShipDatabase';
 import { convoyEnvironment } from './convoyEnvironment';
+import { lifeSystem } from '../lifeSystem';
 import { convoyRadarService } from './convoyRadarService';
 import { convoyEscapeSequence } from './convoyEscapeSequence';
 import { convoyChamberGates } from './convoyChamberGates';
@@ -323,6 +324,7 @@ export class ConvoyDirector {
     this.missionState = 'INITIALIZING';
     this.cleanUp();
     this.variant = variant === 'HUNTER' || variant === 'HUNTERS' ? 'HUNTERS' : 'SAVIOUR';
+    lifeSystem.initSession('CONVOY_GUARDIAN', this.variant);
     this.timeElapsed = 0;
     const clampedRegion = Math.max(0, Math.min(24, startRegionIndex));
     this.routeProgress = clampedRegion > 0 ? Math.min(0.96, clampedRegion / 25) : 0.0;
@@ -2060,7 +2062,35 @@ export class ConvoyDirector {
     if (!this.isActive || !this.isInitialized || this.missionState !== 'ACTIVE') return;
 
     if (this.playerHealth <= 0) {
-      this.triggerDefeat('PLAYER VESSEL DESTROYED IN COMBAT');
+      const lifeRes = lifeSystem.deductLife('PLAYER VESSEL DESTROYED IN COMBAT');
+      if (lifeRes.respawnAllowed && !lifeRes.eliminated) {
+        const cfg = lifeSystem.getConfig();
+        this.playerHealth = this.playerMaxHealth;
+        this.playerShield = this.playerMaxShield;
+        this.spawnProtectionTimer = Math.max(2.5, cfg.invulnerabilitySec);
+        // Reposition safely alongside the lead ship / route center without losing campaign progress
+        const lead = this.convoyShips.find(s => s.isAlive && s.isLead) || this.convoyShips.find(s => s.isAlive);
+        if (lead) {
+          this.playerPos.set(lead.position.x + 28, lead.position.y + 8, lead.position.z + 24);
+        }
+        if (this.playerShipMesh) {
+          this.playerShipMesh.position.copy(this.playerPos);
+          this.playerShipMesh.visible = true;
+        }
+        this.playerVel.set(0, 0, 0);
+        lifeSystem.completeRespawn();
+        sound.playRespawn();
+        this.addNotification(
+          `LIFE LOST (${lifeRes.remainingLives}/${cfg.maximumLives} LEFT) — ESCORT VESSEL REDEPLOYED`,
+          'WARNING'
+        );
+        return;
+      }
+
+      if (lifeRes.eliminated) {
+        this.triggerDefeat('PLAYER VESSEL DESTROYED — ALL LIVES EXHAUSTED', false);
+        return;
+      }
       return;
     }
 
@@ -2088,12 +2118,16 @@ export class ConvoyDirector {
         const aliveTransports = this.convoyShips.filter((s) => s.isAlive);
 
         if (lead && !lead.isAlive) {
-          this.triggerDefeat('CONVOY LEAD FLAGSHIP DESTROYED — MISSION COMPROMISED');
+          // Objective failure while player survives — explicitly do NOT deduct a player life
+          lifeSystem.markObjectiveFailureWithoutLifeLoss();
+          this.triggerDefeat('CONVOY LEAD FLAGSHIP DESTROYED — MISSION COMPROMISED', true);
           return;
         }
 
         if (this.convoyShips.length > 0 && aliveTransports.length === 0) {
-          this.triggerDefeat('ENTIRE CONVOY FLEET LOST');
+          // Objective failure while player survives — explicitly do NOT deduct a player life
+          lifeSystem.markObjectiveFailureWithoutLifeLoss();
+          this.triggerDefeat('ENTIRE CONVOY FLEET LOST', true);
           return;
         }
       }
@@ -2133,11 +2167,12 @@ export class ConvoyDirector {
     this.triggerAbilityById('emp_burst');
   }
 
-  private triggerDefeat(reason: string) {
+  private triggerDefeat(reason: string, objectiveFailedWithoutLifeLoss: boolean = false) {
     this.missionState = 'DEFEAT';
     sound.playCrash();
 
     const survivors = this.convoyShips.filter((s) => s.isAlive).length;
+    const lifeSnap = lifeSystem.getTelemetry();
     this.finalStats = {
       victory: false,
       reason,
@@ -2150,6 +2185,11 @@ export class ConvoyDirector {
       timeElapsedSeconds: Math.round(this.timeElapsed),
       creditsEarned: 800 + this.dronesDestroyedCount * 100,
       xpEarned: 400,
+      startingLives: lifeSnap.startingLives,
+      maxLives: lifeSnap.maximumLives,
+      livesConsumed: lifeSnap.livesConsumed,
+      remainingLives: lifeSnap.remainingLives,
+      objectiveFailedWithoutLifeLoss,
     };
   }
 
@@ -2535,6 +2575,7 @@ export class ConvoyDirector {
       backupTelemetry: this.getBackupTelemetry(),
       bossTelemetry: convoyBossDirector.getTelemetry(),
       terminalTelemetry: convoyChamberGates.getTerminalTelemetry(),
+      lifeTelemetry: lifeSystem.getTelemetry(),
     };
   }
 
@@ -2658,6 +2699,7 @@ export class ConvoyDirector {
     this.keysDown = {};
     this.isTouchFiring = false;
     this.isTouchBoosting = false;
+    lifeSystem.stopSession();
     this.isTouchShielding = false;
     this.isShielding = false;
     this.isEngineOn = false;

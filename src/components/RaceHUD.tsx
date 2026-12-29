@@ -61,6 +61,8 @@ import { Submode10StagesModal } from './Submode10StagesModal';
 import { sound } from '../game/audio';
 import { loadScreenLayout, DEFAULT_AV_HUD_LAYOUT } from '../game/layout/layoutStorage';
 import { useViewportFrame } from '../hooks/useViewportFrame';
+import { LifeIndicatorHUD } from './LifeIndicatorHUD';
+import type { LifeTelemetry } from '../game/lifeSystem';
 
 interface RaceHUDProps {
   speed: number;
@@ -142,6 +144,7 @@ interface RaceHUDProps {
   rivalChatter?: RivalRadioChatter | null;
   bossTelemetry?: BossDreadnoughtTelemetry | null;
   juggernautTelemetry?: JuggernautModeTelemetry | null;
+  lifeTelemetry?: LifeTelemetry | null;
 }
 
 const SECTOR_NAMES: Record<string, string> = {
@@ -417,6 +420,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
   rivalChatter,
   bossTelemetry,
   juggernautTelemetry,
+  lifeTelemetry,
 }) => {
   const frame = useViewportFrame();
   const [hudMode, setHudMode] = useState<'TACTICAL' | 'COMPACT' | 'MINIMAL'>('COMPACT');
@@ -844,6 +848,15 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
               </div>
               <span className="text-[10px] font-bold">{Math.round(hullHealth)}%</span>
             </div>
+
+            {/* Universal Limited Life Counter */}
+            {lifeTelemetry && (
+              <LifeIndicatorHUD
+                telemetry={lifeTelemetry}
+                variant="RACING"
+                compact={frame.isNarrow || frame.isUltraShort}
+              />
+            )}
 
             {/* Holographic Ghost Split Delta */}
             {ghostTelemetry && ghostTelemetry.hasGhost && (

@@ -13,7 +13,9 @@ import {
   CustomRoomSettings,
 } from './src/types';
 import { createAuthRouter } from './server/authRoutes';
+import { createJuggernautRouter } from './server/juggernautRoutes';
 import { getDb } from './server/db';
+import { getLifeConfigSeed } from './src/game/lifeSystem';
 
 const PORT = Number(process.env.PORT) || 3000;
 const app = express();
@@ -23,10 +25,45 @@ app.set('trust proxy', 1);
 app.use(express.json({ limit: '2mb' }));
 getDb();
 app.use('/api', createAuthRouter());
+app.use('/api', createJuggernautRouter());
 
 // In-memory room store
 const rooms = new Map<string, RoomState>();
+const roomLifeEventIds = new Map<string, Set<string>>();
 const playerSockets = new Map<string, { ws: WebSocket; roomId?: string; name: string }>();
+
+function getRoomLifeDefaults(room: RoomState) {
+  const modeId = room.settings?.gameMode || 'MULTIPLAYER_RACE';
+  const seed = getLifeConfigSeed(modeId);
+  return {
+    startingLives: Math.max(1, seed.startingLives),
+    maxLives: Math.max(1, seed.maximumLives),
+  };
+}
+
+function getRoomEventSet(code: string): Set<string> {
+  let set = roomLifeEventIds.get(code);
+  if (!set) {
+    set = new Set<string>();
+    roomLifeEventIds.set(code, set);
+  }
+  return set;
+}
+
+function checkRaceCompletion(room: RoomState) {
+  const activeRacers = Object.values(room.players).filter(pl => !pl.isBot && !pl.isSpectator);
+  if (activeRacers.length === 0) return;
+
+  const doneCount = activeRacers.filter(pl => Boolean(pl.raceState?.finishTime) || Boolean(pl.isEliminated)).length;
+  if (doneCount >= activeRacers.length) {
+    room.status = 'FINISHED';
+    broadcastToRoom(room.code, {
+      type: 'RACE_FINISHED',
+      room,
+      results: room.results,
+    });
+  }
+}
 
 function generateRoomCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -114,6 +151,7 @@ function handlePlayerDisconnect(playerId: string) {
       if (remainingPids.length === 0) {
         // Clean up empty room
         rooms.delete(info.roomId);
+        roomLifeEventIds.delete(info.roomId);
       } else {
         // If host disconnected, reassign host to the next non-bot player
         if (room.hostId === playerId) {
@@ -127,6 +165,9 @@ function handlePlayerDisconnect(playerId: string) {
           type: 'ROOM_UPDATED',
           room,
         });
+        if (room.status === 'RACING') {
+          checkRaceCompletion(room);
+        }
       }
     }
   }
@@ -213,6 +254,7 @@ function handleClientMessage(playerId: string, ws: WebSocket, msg: ClientMessage
         damageMode: 'CASUAL',
       };
 
+      const createDefaults = getLifeConfigSeed(settings.gameMode || 'MULTIPLAYER_RACE');
       const newRoom: RoomState = {
         code,
         name: `${playerName}'s Circuit`,
@@ -238,6 +280,11 @@ function handleClientMessage(playerId: string, ws: WebSocket, msg: ClientMessage
             isSpectator: !!msg.isSpectator,
             team: msg.team || 'ALPHA',
             ping: 20,
+            lives: createDefaults.startingLives,
+            maxLives: createDefaults.maximumLives,
+            startingLives: createDefaults.startingLives,
+            livesConsumed: 0,
+            isEliminated: false,
           },
         },
         results: [],
@@ -378,9 +425,18 @@ function handleClientMessage(playerId: string, ws: WebSocket, msg: ClientMessage
       room.countdown = 3;
       room.results = [];
 
-      // Reset players' race state
+      // Reset players' race state & initialize authoritative limited lives
+      const lifeDefaults = getRoomLifeDefaults(room);
+      getRoomEventSet(room.code).clear();
       for (const pid of Object.keys(room.players)) {
-        room.players[pid].raceState = {
+        const pl = room.players[pid];
+        pl.lives = lifeDefaults.startingLives;
+        pl.maxLives = lifeDefaults.maxLives;
+        pl.startingLives = lifeDefaults.startingLives;
+        pl.livesConsumed = 0;
+        pl.isEliminated = false;
+        pl.eliminatedAt = undefined;
+        pl.raceState = {
           x: 0,
           y: 0,
           z: 0,
@@ -396,6 +452,11 @@ function handleClientMessage(playerId: string, ws: WebSocket, msg: ClientMessage
           currentCheckpoint: 0,
           progressDistance: 0,
           rank: 1,
+          lives: lifeDefaults.startingLives,
+          maxLives: lifeDefaults.maxLives,
+          startingLives: lifeDefaults.startingLives,
+          livesConsumed: 0,
+          isEliminated: false,
         };
       }
 
@@ -436,7 +497,7 @@ function handleClientMessage(playerId: string, ws: WebSocket, msg: ClientMessage
       if (!room || room.status !== 'RACING') return;
 
       const p = room.players[playerId];
-      if (!p) return;
+      if (!p || p.isEliminated) return;
 
       // Anti-Cheat: Validate and clamp speed (max realistic speed with all upgrades + full boost is 480 km/h)
       const incoming = msg.raceState;
@@ -458,9 +519,15 @@ function handleClientMessage(playerId: string, ws: WebSocket, msg: ClientMessage
         incoming.lap = prevLap;
       }
 
+      // Keep life fields strictly server-authoritative (clients cannot spoof remaining lives)
       p.raceState = {
         ...p.raceState,
         ...incoming,
+        lives: p.lives,
+        maxLives: p.maxLives,
+        startingLives: p.startingLives,
+        livesConsumed: p.livesConsumed,
+        isEliminated: p.isEliminated,
       };
 
       // Check if finished
@@ -485,18 +552,8 @@ function handleClientMessage(playerId: string, ws: WebSocket, msg: ClientMessage
           results: room.results,
         });
 
-        // Check if all players (or sufficient players) have completed
-        const totalNonBots = Object.values(room.players).filter(pl => !pl.isBot && !pl.isSpectator).length;
-        const finishedNonBots = room.results.filter(r => !r.name?.startsWith('[AI]')).length;
-
-        if (finishedNonBots >= totalNonBots || room.results.length >= Object.keys(room.players).length) {
-          room.status = 'FINISHED';
-          broadcastToRoom(room.code, {
-            type: 'RACE_FINISHED',
-            room,
-            results: room.results,
-          });
-        }
+        // Check if all active racers are finished or eliminated
+        checkRaceCompletion(room);
       }
       break;
     }
@@ -546,6 +603,17 @@ function handleClientMessage(playerId: string, ws: WebSocket, msg: ClientMessage
 
       room.status = 'LOBBY';
       room.results = [];
+      const resetDefaults = getRoomLifeDefaults(room);
+      getRoomEventSet(room.code).clear();
+      for (const pid of Object.keys(room.players)) {
+        const pl = room.players[pid];
+        pl.lives = resetDefaults.startingLives;
+        pl.maxLives = resetDefaults.maxLives;
+        pl.startingLives = resetDefaults.startingLives;
+        pl.livesConsumed = 0;
+        pl.isEliminated = false;
+        pl.eliminatedAt = undefined;
+      }
       broadcastToRoom(room.code, {
         type: 'ROOM_UPDATED',
         room,
@@ -576,8 +644,131 @@ function handleClientMessage(playerId: string, ws: WebSocket, msg: ClientMessage
       }
       break;
     }
+    case 'LIFE_LOST': {
+      if (!playerEntry.roomId) return;
+      const room = rooms.get(playerEntry.roomId);
+      if (!room || room.status !== 'RACING') return;
+
+      const p = room.players[playerId];
+      if (!p || p.isSpectator || p.isEliminated) return;
+
+      const eventId = typeof msg.eventId === 'string' && msg.eventId.trim()
+        ? msg.eventId.trim().slice(0, 128)
+        : '';
+      if (!eventId) return;
+
+      const seen = getRoomEventSet(room.code);
+      if (seen.has(eventId)) return; // Idempotency: block duplicate event deductions
+      seen.add(eventId);
+      if (seen.size > 1024) {
+        const oldest = seen.values().next().value;
+        if (oldest) seen.delete(oldest);
+      }
+
+      const defaults = getRoomLifeDefaults(room);
+      const currentLives = typeof p.lives === 'number' ? p.lives : defaults.startingLives;
+      const nextLives = Math.max(0, currentLives - 1);
+      const nextConsumed = (p.livesConsumed || 0) + (currentLives > nextLives ? 1 : 0);
+      const nowEliminated = nextLives <= 0;
+
+      p.lives = nextLives;
+      p.maxLives = p.maxLives || defaults.maxLives;
+      p.startingLives = p.startingLives || defaults.startingLives;
+      p.livesConsumed = nextConsumed;
+      p.isEliminated = nowEliminated;
+      if (nowEliminated) {
+        p.eliminatedAt = Date.now();
+      }
+      if (p.raceState) {
+        p.raceState.lives = nextLives;
+        p.raceState.maxLives = p.maxLives;
+        p.raceState.startingLives = p.startingLives;
+        p.raceState.livesConsumed = nextConsumed;
+        p.raceState.isEliminated = nowEliminated;
+      }
+
+      const reason = typeof msg.reason === 'string' ? msg.reason.slice(0, 120) : 'HULL BREACHED';
+      const lifeState = {
+        lives: nextLives,
+        maxLives: p.maxLives,
+        startingLives: p.startingLives,
+        livesConsumed: nextConsumed,
+        isEliminated: nowEliminated,
+      };
+
+      broadcastToRoom(room.code, {
+        type: 'PLAYER_LIFE_UPDATED',
+        playerId,
+        eventId,
+        reason,
+        lifeState,
+        timestamp: Date.now(),
+      });
+
+      if (nowEliminated) {
+        broadcastToRoom(room.code, {
+          type: 'PLAYER_ELIMINATED',
+          playerId,
+          eventId,
+          reason,
+          lifeState,
+          timestamp: Date.now(),
+        });
+        checkRaceCompletion(room);
+      }
+      break;
+    }
     case 'LEAVE_ROOM': {
       handlePlayerDisconnect(playerId);
+      break;
+    }
+    case 'JUGGERNAUT_QUEUE' as any: {
+      const m = msg as any;
+      const variantId = typeof m.variantId === 'string' ? m.variantId : 'APEX_PREDATOR';
+      const arenaId = typeof m.arenaId === 'string' ? m.arenaId : 'ORBITAL_WARZONE';
+      const ranked = Boolean(m.ranked);
+      // Match into existing waiting Juggernaut room or spawn a new one with AI fill support
+      const waiting = Array.from(rooms.values()).find(
+        (r) =>
+          r.status === 'LOBBY' &&
+          (r.settings as any)?.juggernautVariantId === variantId &&
+          Boolean((r.settings as any)?.ranked) === ranked &&
+          Object.keys(r.players).length < r.maxPlayers
+      );
+      if (waiting) {
+        joinExistingRoom(playerId, ws, waiting.code, {
+          ...msg,
+          type: 'JOIN_ROOM',
+          roomId: waiting.code,
+        });
+      } else {
+        handleClientMessage(playerId, ws, {
+          ...msg,
+          type: 'CREATE_ROOM',
+          settings: {
+            gameMode: 'JUGGERNAUT_COMBAT',
+            juggernautVariantId: variantId,
+            arenaId,
+            ranked,
+            aiFill: true,
+          } as any,
+        });
+      }
+      break;
+    }
+    case 'JUGGERNAUT_CHAT' as any: {
+      if (!playerEntry.roomId) return;
+      const m = msg as any;
+      const text = typeof m.text === 'string' ? m.text.trim().slice(0, 180) : '';
+      if (!text) return;
+      broadcastToRoom(playerEntry.roomId, {
+        type: 'JUGGERNAUT_CHAT' as any,
+        playerId,
+        name: playerEntry.name,
+        text,
+        teamOnly: Boolean(m.teamOnly),
+        timestamp: Date.now(),
+      } as any);
       break;
     }
   }
@@ -614,6 +805,7 @@ function joinExistingRoom(playerId: string, ws: WebSocket, code: string, msg: Cl
   const omegaCount = Object.values(room.players).filter(p => p.team === 'OMEGA').length;
   const assignedTeam = msg.team || (alphaCount <= omegaCount ? 'ALPHA' : 'OMEGA');
 
+  const joinDefaults = getRoomLifeDefaults(room);
   room.players[playerId] = {
     id: playerId,
     name: playerName,
@@ -627,6 +819,11 @@ function joinExistingRoom(playerId: string, ws: WebSocket, code: string, msg: Cl
     isSpectator: !!msg.isSpectator,
     team: assignedTeam,
     ping: 25,
+    lives: joinDefaults.startingLives,
+    maxLives: joinDefaults.maxLives,
+    startingLives: joinDefaults.startingLives,
+    livesConsumed: 0,
+    isEliminated: false,
   };
 
   ws.send(JSON.stringify({

@@ -32,6 +32,7 @@ import {
 } from '../../game/convoy/convoyTypes';
 import { sound } from '../../game/audio';
 import { useViewportFrame } from '../../hooks/useViewportFrame';
+import { LifeIndicatorHUD } from '../LifeIndicatorHUD';
 
 interface ConvoyHUDProps {
   telemetry: ConvoyTelemetry;
@@ -498,6 +499,17 @@ export const ConvoyHUD: React.FC<ConvoyHUDProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Universal Limited Life Counter */}
+        {telemetry.lifeTelemetry && (
+          <div className="w-full flex items-center justify-start px-0.5 pointer-events-none">
+            <LifeIndicatorHUD
+              telemetry={telemetry.lifeTelemetry}
+              variant="CONVOY"
+              compact={frame.isNarrow || frame.isUltraShort}
+            />
+          </div>
+        )}
       </div>
 
       {/* BAND 2: MIDDLE TACTICAL RAILS */}
