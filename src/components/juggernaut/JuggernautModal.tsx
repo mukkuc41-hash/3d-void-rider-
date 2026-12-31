@@ -4,7 +4,7 @@
  * Tabs: PLAY | CLASSES | HANGAR | MULTIPLAYER | TRAINING | CAREER | CONTROLS
  * Preserves the signature dark navy / frosted-sapphire glass aesthetic.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   X,
   Crosshair,
@@ -21,6 +21,7 @@ import {
   Film,
   Compass,
   Award,
+  Search,
 } from 'lucide-react';
 import { JuggernautMatchConfig, JuggernautRole } from '../../game/juggernaut/juggernautTypes';
 import {
@@ -51,6 +52,8 @@ import {
 } from '../../game/juggernaut/juggernautProgression';
 import { JuggernautHangarPreview } from './JuggernautHangarPreview';
 import { networkClient } from '../../network/client';
+import { CENTRAL_SHIP_CATALOG } from '../../game/shipCatalog';
+import { getShipAbilityLoadout } from '../../game/juggernaut/juggernautAbilityGenerator';
 
 type HubTab = 'PLAY' | 'CLASSES' | 'HANGAR' | 'MULTIPLAYER' | 'TRAINING' | 'CAREER' | 'CONTROLS';
 
@@ -73,6 +76,10 @@ export const JuggernautModal: React.FC<JuggernautModalProps> = ({
   const [arenaId, setArenaId] = useState<JuggernautArenaId>(profile.preferredArenaId);
   const [difficulty, setDifficulty] = useState<JuggernautAIDifficulty>(profile.preferredDifficulty);
   const [classId, setClassId] = useState<SpaceshipClassId>(profile.preferredClassId);
+  const [selectedShipId, setSelectedShipId] = useState<string>(playerShipId);
+  const [rosterView, setRosterView] = useState<'CATALOG' | 'CHASSIS'>('CHASSIS');
+  const [shipSearch, setShipSearch] = useState('');
+  const [shipClassFilter, setShipClassFilter] = useState<string>('ALL');
   const [role, setRole] = useState<JuggernautRole>('JUGGERNAUT');
   const [ranked, setRanked] = useState(false);
   const [shrinking, setShrinking] = useState(false);
@@ -83,6 +90,10 @@ export const JuggernautModal: React.FC<JuggernautModalProps> = ({
   const [leaderboard, setLeaderboard] = useState<any[]>([]);
 
   useEffect(() => {
+    if (playerShipId) setSelectedShipId(playerShipId);
+  }, [playerShipId]);
+
+  useEffect(() => {
     if (!isOpen) return;
     setProfile(loadJuggernautProfile());
     fetch('/api/juggernaut/leaderboard')
@@ -90,6 +101,30 @@ export const JuggernautModal: React.FC<JuggernautModalProps> = ({
       .then((d) => setLeaderboard(Array.isArray(d.entries) ? d.entries : []))
       .catch(() => setLeaderboard([]));
   }, [isOpen, tab]);
+
+  const catalogClassOptions = useMemo(
+    () => ['ALL', ...Array.from(new Set(CENTRAL_SHIP_CATALOG.map((s) => s.class))).sort()],
+    []
+  );
+
+  const filteredCatalogShips = useMemo(() => {
+    const q = shipSearch.trim().toLowerCase();
+    return CENTRAL_SHIP_CATALOG.filter((s) => {
+      if (shipClassFilter !== 'ALL' && s.class !== shipClassFilter) return false;
+      if (!q) return true;
+      return (
+        s.name.toLowerCase().includes(q) ||
+        s.id.toLowerCase().includes(q) ||
+        s.class.toLowerCase().includes(q) ||
+        s.rarity.toLowerCase().includes(q)
+      );
+    }).slice(0, 60);
+  }, [shipSearch, shipClassFilter]);
+
+  const selectedLoadout = useMemo(
+    () => getShipAbilityLoadout(selectedShipId || classId),
+    [selectedShipId, classId]
+  );
 
   if (!isOpen) return null;
 
@@ -120,7 +155,7 @@ export const JuggernautModal: React.FC<JuggernautModalProps> = ({
       variantId,
       arenaId,
       playerRole: role,
-      playerShipId,
+      playerShipId: selectedShipId || playerShipId,
       playerClassId: classId,
       playerCosmeticId: equippedCosmeticId,
       difficulty,
@@ -224,7 +259,7 @@ export const JuggernautModal: React.FC<JuggernautModalProps> = ({
 
   const tabs: Array<{ id: HubTab; label: string; icon: React.ReactNode }> = [
     { id: 'PLAY', label: 'Play', icon: <Play className="h-3.5 w-3.5" /> },
-    { id: 'CLASSES', label: '10 Classes', icon: <Crosshair className="h-3.5 w-3.5" /> },
+    { id: 'CLASSES', label: 'Ships & Kits', icon: <Crosshair className="h-3.5 w-3.5" /> },
     { id: 'HANGAR', label: '3D Hangar', icon: <Sparkles className="h-3.5 w-3.5" /> },
     { id: 'MULTIPLAYER', label: 'Multiplayer', icon: <Users className="h-3.5 w-3.5" /> },
     { id: 'TRAINING', label: 'Training', icon: <Compass className="h-3.5 w-3.5" /> },
@@ -437,12 +472,50 @@ export const JuggernautModal: React.FC<JuggernautModalProps> = ({
                     </label>
                   </div>
 
-                  <div className="rounded-xl border border-sky-400/20 bg-[#0a152b] p-3">
-                    <div className="text-[10px] uppercase tracking-wider text-sky-400">Active Ship</div>
-                    <div className="text-sm font-bold text-white">{selectedClass.name}</div>
-                    <div className="mt-1 text-[11px] text-slate-400">
-                      {selectedClass.transformationStages.length} Transform Stages ·{' '}
-                      {selectedClass.coreStats.maxHull} Hull · {selectedClass.coreStats.maxShieldTotal} Shield
+                  <div className="rounded-xl border border-cyan-400/25 bg-[#071326] p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
+                        Active Spacecraft
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setTab('CLASSES')}
+                        className="rounded border border-cyan-400/35 px-1.5 py-0.5 text-[9px] font-bold text-cyan-200 hover:bg-cyan-500/15"
+                      >
+                        Switch Ship
+                      </button>
+                    </div>
+                    <div className="mt-0.5 text-sm font-black text-white">{selectedLoadout.shipName}</div>
+                    <div className="text-[10px] text-slate-400">
+                      {selectedLoadout.shipClassLabel} · Chassis: {selectedClass.name}
+                    </div>
+                    <div className="mt-2 grid grid-cols-1 gap-1 text-[10px]">
+                      <div className="grid grid-cols-3 gap-1">
+                        {selectedLoadout.actives.map((a, idx) => (
+                          <div
+                            key={a.id}
+                            title={a.description}
+                            className="rounded border border-cyan-400/25 bg-[#0b1b36] px-1.5 py-1"
+                          >
+                            <div className="font-mono text-[8px] font-black text-cyan-300">
+                              ACT {idx + 1}
+                            </div>
+                            <div className="truncate font-bold text-white">{a.shortName}</div>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="flex items-center justify-between rounded border border-emerald-400/25 bg-[#071d24] px-2 py-1">
+                        <span className="text-[8px] font-black text-emerald-300">PASSIVE</span>
+                        <span className="truncate font-semibold text-emerald-100">
+                          {selectedLoadout.passive.name}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between rounded border border-amber-400/30 bg-[#1a1521] px-2 py-1">
+                        <span className="text-[8px] font-black text-amber-300">ULTIMATE</span>
+                        <span className="truncate font-semibold text-amber-100">
+                          {selectedLoadout.ultimate.name}
+                        </span>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -458,108 +531,293 @@ export const JuggernautModal: React.FC<JuggernautModalProps> = ({
             </div>
           )}
 
-          {/* ── 10 CLASSES TAB ─────────────────────────────────────────── */}
+          {/* ── SHIPS & 5-ABILITY KITS TAB (1,000 CATALOG + 10 CHASSIS) ── */}
           {tab === 'CLASSES' && (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {SPACESHIP_CLASS_LIST.map((c) => {
-                const unlocked = profile.unlockedClassIds.includes(c.id);
-                const selected = c.id === classId;
-                const mastery = profile.masteryByClass[c.id];
-                return (
-                  <div
-                    key={c.id}
-                    className={`flex flex-col justify-between rounded-2xl border p-4 transition ${
-                      selected
-                        ? 'border-sky-400 bg-sky-500/15'
-                        : 'border-slate-700/70 bg-[#0b1730]'
+            <div className="space-y-4">
+              {/* Roster mode switcher + Live 5-ability preview */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-cyan-400/25 bg-[#071326] p-3">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setRosterView('CHASSIS')}
+                    className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                      rosterView === 'CHASSIS'
+                        ? 'bg-cyan-500 text-slate-950'
+                        : 'border border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
                     }`}
                   >
-                    <div>
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="text-[10px] font-bold uppercase tracking-widest text-sky-400">
-                            {c.weightClass} · {c.codename}
-                          </div>
-                          <h4 className="text-sm font-extrabold text-white">{c.name}</h4>
-                        </div>
-                        {unlocked ? (
-                          <Check className="h-4 w-4 shrink-0 text-emerald-400" />
-                        ) : (
-                          <Lock className="h-4 w-4 shrink-0 text-amber-400" />
-                        )}
-                      </div>
-                      <p className="mt-1.5 text-[11px] text-slate-300">{c.tagline}</p>
+                    10 Combat Frames
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRosterView('CATALOG')}
+                    className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                      rosterView === 'CATALOG'
+                        ? 'bg-cyan-500 text-slate-950'
+                        : 'border border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    All {CENTRAL_SHIP_CATALOG.length} Catalog Ships
+                  </button>
+                </div>
+                <div className="text-[11px] text-slate-300">
+                  Equipped: <span className="font-black text-white">{selectedLoadout.shipName}</span>{' '}
+                  <span className="text-cyan-300">({selectedLoadout.shipClassLabel})</span>
+                </div>
+              </div>
 
-                      <div className="mt-3 grid grid-cols-5 gap-1 text-center text-[10px]">
-                        {[
-                          ['PWR', c.ratings.firepower],
-                          ['ARM', c.ratings.armor],
-                          ['SPD', c.ratings.speed],
-                          ['AGL', c.ratings.agility],
-                          ['UTL', c.ratings.utility],
-                        ].map(([lbl, val]) => (
-                          <div key={String(lbl)} className="rounded bg-[#060f22] p-1">
-                            <div className="text-slate-500">{lbl}</div>
-                            <div className="font-bold text-sky-200">{val}</div>
-                          </div>
-                        ))}
+              {/* Exact 5-Ability Preview Banner for Selected Ship */}
+              <div className="rounded-2xl border border-cyan-400/30 bg-[#050f20] p-3">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[10px] font-black tracking-wider text-cyan-300">
+                    EQUIPPED 5-ABILITY LOADOUT — {selectedLoadout.shipName.toUpperCase()}
+                  </div>
+                  <div className="font-mono text-[10px] text-slate-400">
+                    3 ACTIVE · 1 PASSIVE (AUTO) · 1 ULTIMATE
+                  </div>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-5">
+                  {selectedLoadout.actives.map((a, idx) => (
+                    <div
+                      key={a.id}
+                      className="rounded-xl border border-cyan-400/30 bg-[#081a33] p-2 text-[10px]"
+                    >
+                      <div className="flex items-center justify-between font-mono text-[8px] font-black text-cyan-300">
+                        <span>ACTIVE {idx + 1}</span>
+                        <span>{a.cooldownSeconds}s</span>
                       </div>
-
-                      <div className="mt-2.5 flex flex-wrap gap-1 text-[10px] text-slate-300">
-                        <span className="rounded bg-slate-800/80 px-1.5 py-0.5">
-                          {c.transformationStages.length} Stages
-                        </span>
-                        {c.hasRepairAbility && (
-                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-emerald-300">
-                            Repair
-                          </span>
-                        )}
-                        {c.hasDefensiveDrones && (
-                          <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-cyan-300">
-                            Drones
-                          </span>
-                        )}
-                        {c.hasCloak && (
-                          <span className="rounded bg-purple-500/15 px-1.5 py-0.5 text-purple-300">
-                            Cloak
-                          </span>
-                        )}
+                      <div className="mt-0.5 truncate font-bold text-white">{a.name}</div>
+                      <div className="mt-0.5 line-clamp-2 text-[9px] text-slate-300">
+                        {a.description}
                       </div>
                     </div>
-
-                    <div className="mt-3 flex gap-2">
-                      {unlocked ? (
-                        <>
-                          <button
-                            onClick={() => setClassId(c.id)}
-                            className={`flex-1 rounded-xl py-1.5 text-xs font-bold ${
-                              selected
-                                ? 'bg-sky-500 text-slate-950'
-                                : 'border border-sky-400/40 text-sky-200 hover:bg-sky-500/15'
-                            }`}
-                          >
-                            {selected ? 'Equipped' : 'Select'}
-                          </button>
-                          <button
-                            onClick={() => handleUpgradeClass(c.id)}
-                            className="flex items-center gap-1 rounded-xl border border-amber-400/40 px-2.5 py-1.5 text-[11px] font-bold text-amber-300 hover:bg-amber-500/15"
-                          >
-                            <Wrench className="h-3 w-3" />
-                            T{mastery?.upgradeLevel ?? 0}
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          onClick={() => handleUnlockClass(c.id)}
-                          className="w-full rounded-xl bg-amber-500/20 py-1.5 text-xs font-bold text-amber-300 hover:bg-amber-500/30"
-                        >
-                          Unlock · {c.unlockCostCredits} CR (Lv.{c.unlockLevelRequired})
-                        </button>
-                      )}
+                  ))}
+                  <div className="rounded-xl border border-emerald-400/35 bg-[#061820] p-2 text-[10px]">
+                    <div className="flex items-center justify-between font-mono text-[8px] font-black text-emerald-300">
+                      <span>PASSIVE</span>
+                      <span>AUTO</span>
+                    </div>
+                    <div className="mt-0.5 truncate font-bold text-emerald-100">
+                      {selectedLoadout.passive.name}
+                    </div>
+                    <div className="mt-0.5 line-clamp-2 text-[9px] text-slate-300">
+                      {selectedLoadout.passive.description}
                     </div>
                   </div>
-                );
-              })}
+                  <div className="rounded-xl border border-amber-400/40 bg-[#181326] p-2 text-[10px]">
+                    <div className="flex items-center justify-between font-mono text-[8px] font-black text-amber-300">
+                      <span>ULTIMATE</span>
+                      <span>KEY 4</span>
+                    </div>
+                    <div className="mt-0.5 truncate font-bold text-amber-100">
+                      {selectedLoadout.ultimate.name}
+                    </div>
+                    <div className="mt-0.5 line-clamp-2 text-[9px] text-slate-300">
+                      {selectedLoadout.ultimate.description}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {rosterView === 'CATALOG' ? (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative min-w-[200px] flex-1">
+                      <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={shipSearch}
+                        onChange={(e) => setShipSearch(e.target.value)}
+                        placeholder="Search by ship name, ID (VR-0777), class, or rarity..."
+                        className="w-full rounded-xl border border-slate-700 bg-[#071326] py-2 pl-9 pr-3 text-xs text-white placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
+                      />
+                    </div>
+                    <select
+                      value={shipClassFilter}
+                      onChange={(e) => setShipClassFilter(e.target.value)}
+                      className="rounded-xl border border-slate-700 bg-[#071326] px-3 py-2 text-xs text-white focus:border-cyan-400 focus:outline-none"
+                    >
+                      {catalogClassOptions.map((cls) => (
+                        <option key={cls} value={cls}>
+                          {cls === 'ALL' ? 'All 20 Ship Classes' : cls}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    Showing up to 60 matching spacecraft from {CENTRAL_SHIP_CATALOG.length} total. Every ship carries its own unique 5-ability kit and flight handling profile.
+                  </div>
+                  <div className="grid max-h-[380px] gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
+                    {filteredCatalogShips.map((ship) => {
+                      const isEquipped = selectedShipId === ship.id;
+                      const shipKit = getShipAbilityLoadout(ship.id);
+                      return (
+                        <button
+                          key={ship.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedShipId(ship.id);
+                            setClassId(shipKit.recommendedChassisId);
+                            notify(`${ship.name} (${ship.id}) equipped with its 5-ability kit`);
+                          }}
+                          className={`flex flex-col gap-1.5 rounded-xl border p-3 text-left transition ${
+                            isEquipped
+                              ? 'border-cyan-400 bg-cyan-500/15'
+                              : 'border-slate-800 bg-[#0b1730] hover:border-cyan-400/50'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-mono text-[9px] font-bold text-cyan-300">
+                                {ship.id} · {ship.rarity}
+                              </div>
+                              <div className="truncate text-xs font-black text-white">
+                                {ship.name}
+                              </div>
+                              <div className="truncate text-[10px] text-slate-400">
+                                {ship.class}
+                              </div>
+                            </div>
+                            {isEquipped && (
+                              <span className="shrink-0 rounded bg-cyan-500 px-1.5 py-0.5 text-[8px] font-black text-slate-950">
+                                ACTIVE
+                              </span>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-4 gap-1 text-center font-mono text-[9px] tabular-nums">
+                            <div className="rounded bg-[#060f22] py-0.5">
+                              <span className="text-slate-500">SPD </span>
+                              <span className="text-cyan-200">{ship.baseStats.maxSpeed}</span>
+                            </div>
+                            <div className="rounded bg-[#060f22] py-0.5">
+                              <span className="text-slate-500">HND </span>
+                              <span className="text-cyan-200">{ship.baseStats.handling}</span>
+                            </div>
+                            <div className="rounded bg-[#060f22] py-0.5">
+                              <span className="text-slate-500">SHD </span>
+                              <span className="text-emerald-200">{ship.baseStats.shield}</span>
+                            </div>
+                            <div className="rounded bg-[#060f22] py-0.5">
+                              <span className="text-slate-500">ARM </span>
+                              <span className="text-amber-200">{ship.baseStats.armor}</span>
+                            </div>
+                          </div>
+                          <div className="truncate text-[9px] text-slate-300">
+                            {shipKit.actives.map((a) => a.shortName).join(' · ')} ·{' '}
+                            <span className="text-amber-300">{shipKit.ultimate.shortName}</span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {SPACESHIP_CLASS_LIST.map((c) => {
+                    const unlocked = profile.unlockedClassIds.includes(c.id);
+                    const selected = selectedShipId === c.id || (selectedShipId === playerShipId && c.id === classId);
+                    const mastery = profile.masteryByClass[c.id];
+                    return (
+                      <div
+                        key={c.id}
+                        className={`flex flex-col justify-between rounded-2xl border p-4 transition ${
+                          selected
+                            ? 'border-sky-400 bg-sky-500/15'
+                            : 'border-slate-700/70 bg-[#0b1730]'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <div className="text-[10px] font-bold uppercase tracking-widest text-sky-400">
+                                {c.weightClass} · {c.codename}
+                              </div>
+                              <h4 className="text-sm font-extrabold text-white">{c.name}</h4>
+                            </div>
+                            {unlocked ? (
+                              <Check className="h-4 w-4 shrink-0 text-emerald-400" />
+                            ) : (
+                              <Lock className="h-4 w-4 shrink-0 text-amber-400" />
+                            )}
+                          </div>
+                          <p className="mt-1.5 text-[11px] text-slate-300">{c.tagline}</p>
+
+                          <div className="mt-3 grid grid-cols-5 gap-1 text-center text-[10px]">
+                            {[
+                              ['PWR', c.ratings.firepower],
+                              ['ARM', c.ratings.armor],
+                              ['SPD', c.ratings.speed],
+                              ['AGL', c.ratings.agility],
+                              ['UTL', c.ratings.utility],
+                            ].map(([lbl, val]) => (
+                              <div key={String(lbl)} className="rounded bg-[#060f22] p-1">
+                                <div className="text-slate-500">{lbl}</div>
+                                <div className="font-bold text-sky-200">{val}</div>
+                              </div>
+                            ))}
+                          </div>
+
+                          <div className="mt-2.5 flex flex-wrap gap-1 text-[10px] text-slate-300">
+                            <span className="rounded bg-slate-800/80 px-1.5 py-0.5">
+                              {c.transformationStages.length} Stages
+                            </span>
+                            {c.hasRepairAbility && (
+                              <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-emerald-300">
+                                Repair
+                              </span>
+                            )}
+                            {c.hasDefensiveDrones && (
+                              <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-cyan-300">
+                                Drones
+                              </span>
+                            )}
+                            {c.hasCloak && (
+                              <span className="rounded bg-purple-500/15 px-1.5 py-0.5 text-purple-300">
+                                Cloak
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="mt-3 flex gap-2">
+                          {unlocked ? (
+                            <>
+                              <button
+                                onClick={() => {
+                                  setClassId(c.id);
+                                  setSelectedShipId(c.id);
+                                  notify(`${c.name} equipped`);
+                                }}
+                                className={`flex-1 rounded-xl py-1.5 text-xs font-bold ${
+                                  selected
+                                    ? 'bg-sky-500 text-slate-950'
+                                    : 'border border-sky-400/40 text-sky-200 hover:bg-sky-500/15'
+                                }`}
+                              >
+                                {selected ? 'Equipped' : 'Select'}
+                              </button>
+                              <button
+                                onClick={() => handleUpgradeClass(c.id)}
+                                className="flex items-center gap-1 rounded-xl border border-amber-400/40 px-2.5 py-1.5 text-[11px] font-bold text-amber-300 hover:bg-amber-500/15"
+                              >
+                                <Wrench className="h-3 w-3" />
+                                T{mastery?.upgradeLevel ?? 0}
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              onClick={() => handleUnlockClass(c.id)}
+                              className="w-full rounded-xl bg-amber-500/20 py-1.5 text-xs font-bold text-amber-300 hover:bg-amber-500/30"
+                            >
+                              Unlock · {c.unlockCostCredits} CR (Lv.{c.unlockLevelRequired})
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 

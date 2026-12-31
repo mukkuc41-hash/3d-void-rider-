@@ -23,6 +23,11 @@ import {
   WeaponSlotRuntime,
 } from './juggernautSystems';
 import { JuggernautReplayData } from './juggernautProgression';
+import type {
+  AbilityActivationType,
+  AbilityExecutionStatus,
+  AbilityTargetType,
+} from './juggernautAbilities';
 
 export type JuggernautCombatMode = 'APEX_PREDATOR' | 'SWARM_HUNT';
 export type JuggernautRole = 'JUGGERNAUT' | 'HUNTER' | 'BOSS' | 'SURVIVOR';
@@ -58,6 +63,16 @@ export interface ClassAbilitySlotState {
   accentColor: 'cyan' | 'emerald' | 'amber' | 'purple' | 'red' | 'gold';
   keyLabel: string;
   gamepadLabel: string;
+  activationType?: AbilityActivationType;
+  targetType?: AbilityTargetType;
+  status?: AbilityExecutionStatus;
+  statusReason?: string;
+  range?: number;
+  chargeTimeSeconds?: number;
+  chargeProgress?: number;
+  interruptible?: boolean;
+  requiresTarget?: boolean;
+  targetValid?: boolean;
 }
 
 export interface TeamScoreEntry {
@@ -462,9 +477,21 @@ export interface JuggernautCombatTelemetry {
   // Limited Life System
   lifeTelemetry?: import('../lifeSystem').LifeTelemetry;
 
-  // Unified HUD: Class-Specific 6-Slot Abilities, Passive, Camera, Flight Assist, Scores
+  // Unified HUD: EXACT 5-Ability Loadout (3 ACTIVE + 1 PASSIVE + 1 ULTIMATE), Camera, Flight Assist, Scores
   classAbilities?: ClassAbilitySlotState[];
-  passiveAbility?: { name: string; description: string; active: boolean };
+  playerShipDefId?: string;
+  playerShipName?: string;
+  playerShipClassLabel?: string;
+  shipHasEmp?: boolean;
+  shipHasShieldAbility?: boolean;
+  passiveAbility?: {
+    id?: string;
+    name: string;
+    description: string;
+    triggerCondition?: string;
+    iconKey?: string;
+    active: boolean;
+  };
   ultimateCharge?: number; // 0..100
   ultimateActiveRemaining?: number;
   cameraMode?: CombatCameraMode;
@@ -498,6 +525,38 @@ export interface JuggernautCombatTelemetry {
   transformMaxStage?: number;
   precisionLockActive?: boolean;
   overchargeWeaponsActive?: boolean;
+
+  // Extended 6-Axis Flight Physics, Boost Heat/Overdrive & Manoeuvre Telemetry
+  playerMaxSpeedKmh?: number;
+  boostHeatPct?: number;
+  boostOverheated?: boolean;
+  boostMode?: 'IDLE' | 'STANDARD' | 'BURST' | 'DIRECTIONAL' | 'CHAIN' | 'OVERDRIVE';
+  overdriveActive?: boolean;
+  overdriveRemaining?: number;
+  overdriveCooldown?: number;
+  driftSlipAngleDeg?: number;
+  driftBoostAssisted?: boolean;
+  activeManoeuvre?: string | null;
+  activeManoeuvreLabel?: string | null;
+  manoeuvreCooldowns?: Record<string, number>;
+  arcadeRealisticBalance?: number;
+  forwardInput?: number;
+  assistStabilizing?: boolean;
+  assistAutoLeveling?: boolean;
+  assistAutoBraking?: boolean;
+  isTransforming?: boolean;
+
+  // Extended Universal Ability Pipeline & Class 06–10 Active States
+  markedTargetId?: string | null;
+  silentApproachActive?: boolean;
+  colossusModeActive?: boolean;
+  artilleryProtocolActive?: boolean;
+  reactiveArmourActive?: boolean;
+  temporalAccelActive?: boolean;
+  infiniteReactorActive?: boolean;
+  abilityChargingSlot?: number | null;
+  abilityChargingProgress?: number;
+  abilityTargetFeedback?: string | null;
 
   // Match Finished
   isMatchOver: boolean;

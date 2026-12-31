@@ -164,6 +164,31 @@ class JuggernautAudioEngine {
   public playDefeat() {
     this.playTone('sawtooth', 260, 95, 0.45, 0.12);
   }
+
+  public playManoeuvre(cue: 'WHOOSH' | 'DASH' | 'ROLL' | 'EMERGENCY' | 'FLIP') {
+    switch (cue) {
+      case 'DASH':
+        this.playTone('sawtooth', 210, 560, 0.18, 0.09);
+        break;
+      case 'ROLL':
+        this.playTone('triangle', 320, 620, 0.22, 0.08);
+        break;
+      case 'FLIP':
+        this.playTone('sawtooth', 520, 180, 0.26, 0.1);
+        break;
+      case 'EMERGENCY':
+        this.playTone('square', 680, 160, 0.25, 0.1);
+        break;
+      default:
+        this.playTone('sine', 280, 520, 0.16, 0.07);
+        break;
+    }
+  }
+
+  public playBoostOverdrive() {
+    this.playTone('sawtooth', 160, 720, 0.34, 0.12);
+    setTimeout(() => this.playTone('triangle', 360, 940, 0.28, 0.09), 90);
+  }
 }
 
 export const juggernautAudio = new JuggernautAudioEngine();

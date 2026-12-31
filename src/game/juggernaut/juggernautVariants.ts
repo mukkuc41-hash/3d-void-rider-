@@ -8,6 +8,7 @@
 
 export type JuggernautVariantId =
   | 'APEX_PREDATOR'
+  | 'REVERSE_APEX'
   | 'SWARM_HUNT'
   | 'TITAN_CLASH'
   | 'DOUBLE_THREAT'
@@ -131,6 +132,65 @@ export const JUGGERNAUT_VARIANTS: Record<JuggernautVariantId, JuggernautVariantC
         healthScale: 0.9,
         shieldScale: 0.9,
         damageScale: 0.95,
+      },
+    ],
+  },
+
+  // ── MODE 02: 1 HUNTER VS 7 JUGGERNAUTS (8-PLAYER REVERSE ASSAULT) ───────
+  REVERSE_APEX: {
+    id: 'REVERSE_APEX',
+    name: 'Lone Hunter vs 7 Juggernauts',
+    shortTag: '1H vs 7J',
+    description: 'One agile Hunter spaceship faces seven Juggernaut warships in full 3D orbital combat.',
+    releaseStatus: 'RELEASED',
+    legacyMode: 'APEX_PREDATOR',
+    maxPlayers: 8,
+    minPlayers: 1,
+    aiFillEnabled: true,
+    juggernautCanBeAI: true,
+    allowRanked: true,
+    allowOvertime: true,
+    allowSuddenDeath: true,
+    overtimeSeconds: 30,
+    defaultDurationSeconds: 180,
+    recommendedArenaId: 'TITAN_FOUNDRY',
+    allowedArenas: ['ORBITAL_WARZONE', 'ASTEROID_GRAVEYARD', 'TITAN_FOUNDRY', 'VOID_FRONTIER', 'COLOSSUS_ARENA'],
+    shrinkingBoundaryDefault: false,
+    cinematicDestructionSec: 1.8,
+    competitiveDestructionSec: 0.9,
+    victoryConditions: ['TITAN_DEFEAT', 'TEAM_ELIMINATION', 'TIME_EXPIRY_SCORE'],
+    teams: [
+      {
+        id: 'SWARM',
+        label: 'Lone Hunter',
+        faction: 'SWARM',
+        colorHex: '#00e5ff',
+        minSlots: 1,
+        maxSlots: 1,
+        isTitanTeam: false,
+        defaultRole: 'HUNTER',
+        individualLives: 3,
+        sharedTeamLives: 0,
+        spawnDelaySec: 1.8,
+        healthScale: 1.55,
+        shieldScale: 1.45,
+        damageScale: 1.38,
+      },
+      {
+        id: 'TITAN',
+        label: 'Juggernaut Armada',
+        faction: 'TITAN',
+        colorHex: '#ef4444',
+        minSlots: 1,
+        maxSlots: 7,
+        isTitanTeam: true,
+        defaultRole: 'JUGGERNAUT',
+        individualLives: 1,
+        sharedTeamLives: 0,
+        spawnDelaySec: 2.2,
+        healthScale: 0.85,
+        shieldScale: 0.82,
+        damageScale: 0.72,
       },
     ],
   },

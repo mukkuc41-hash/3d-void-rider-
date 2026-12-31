@@ -31,7 +31,14 @@ import {
   SpectatorCameraMode,
   TeamScoreEntry,
 } from './juggernautTypes';
-import { ClassAbilityDefinition, getClassAbilityKit } from './juggernautAbilities';
+import {
+  deriveCatalogFlightTuning,
+  GeneratedActiveAbility,
+  GeneratedUltimateAbility,
+  getShipAbilityLoadout,
+  validateFiveAbilityActivation,
+} from './juggernautAbilityGenerator';
+import { CENTRAL_SHIP_CATALOG, getShipDefinition } from '../shipCatalog';
 import { juggernautArena } from './juggernautArena';
 import {
   getShipClassDef,
@@ -94,7 +101,30 @@ import {
   updateShipTransformationVisuals,
 } from './juggernautShipFactory';
 import { juggernautAudio } from './juggernautAudio';
-import { pollGamepadInput } from './juggernautControls';
+import {
+  pollGamepadInput,
+  registerGamepadLifecycleListeners,
+  resetGamepadState,
+  triggerGamepadVibration,
+} from './juggernautControls';
+import {
+  FLIGHT_ASSIST_PRESETS,
+  FlightManoeuvreId,
+  FlightSettingsProfile,
+  loadFlightSettings,
+  MANOEUVRE_DEFINITIONS,
+  saveFlightSettings,
+} from './juggernautFlightConfig';
+import {
+  computeEffectiveFlightParams,
+  createInitialFlightPhysicsRuntime,
+  createZeroSixAxisInput,
+  FlightPhysicsRuntime,
+  resetFlightPhysicsState,
+  stepSixAxisFlight,
+  tryActivateBoostOverdrive,
+  tryTriggerManoeuvre,
+} from './juggernautFlightPhysics';
 import { detectSoftwareWebGL } from '../rendering/RenderPipelineManager';
 import { sound } from '../audio';
 import { lifeSystem } from '../lifeSystem';
@@ -103,16 +133,20 @@ import { getSharedProjectileMaterial, isSharedResource } from './juggernautVisua
 // Pre-allocated GC-free math temporaries
 const _vFwd = new THREE.Vector3();
 const _vRight = new THREE.Vector3();
+const _vUpBasis = new THREE.Vector3();
 const _vUp = new THREE.Vector3(0, 1, 0);
 const _vTemp = new THREE.Vector3();
 const _vTemp2 = new THREE.Vector3();
 const _vOffset = new THREE.Vector3();
 const _vLead = new THREE.Vector3();
 const _qTemp = new THREE.Quaternion();
+const _qCur = new THREE.Quaternion();
 const _mLook = new THREE.Matrix4();
 const _projVec = new THREE.Vector3();
 const _sparkDummy = new THREE.Object3D();
 const _sparkColor = new THREE.Color();
+const _basisScratch = { fx: 0, fy: 0, fz: -1, rx: 1, ry: 0, rz: 0, ux: 0, uy: 1, uz: 0 };
+const _sixAxisInput = createZeroSixAxisInput();
 
 const MAX_SPARKS = 180;
 interface SparkParticle {
@@ -227,7 +261,32 @@ export class JuggernautCombatDirector {
   private overchargeWeaponsRemaining = 0;
   private classAbilityCooldowns: Record<string, number> = {};
   private classAbilityActives: Record<string, number> = {};
+  private shipAbilityCooldowns: Record<string, Record<string, number>> = {};
+  private shipAbilityActives: Record<string, Record<string, number>> = {};
+  private shipUltimateCharge: Record<string, number> = {};
   private lastGamepadConnected = false;
+  private flightSettings: FlightSettingsProfile = loadFlightSettings();
+  private playerFlightRuntime: FlightPhysicsRuntime | null = null;
+  private gamepadSteerX = 0;
+  private gamepadPitchY = 0;
+  private gamepadRollInput = 0;
+  private gamepadBrakeHeld = false;
+  private gamepadDriftHeld = false;
+  private gamepadBoostHeld = false;
+  private gamepadFirePrimary = false;
+  private gamepadFireSecondary = false;
+  private boostToggleOn = false;
+  private driftToggleOn = false;
+  private brakeToggleOn = false;
+  private boostBurstQueued = false;
+  private overdriveQueued = false;
+  private rollLeftTouch = false;
+  private rollRightTouch = false;
+  private lastActiveMaxSpeed = 380;
+  private manualCameraOverrideTimer = 0;
+  private disposeGamepadListeners: (() => void) | null = null;
+  private windowBlurHandler: (() => void) | null = null;
+  private visibilityHandler: (() => void) | null = null;
 
   // Spectator & Replay
   public spectatorMode: SpectatorCameraMode = 'NONE';
@@ -477,6 +536,17 @@ export class JuggernautCombatDirector {
     this.recordedHighlights = [];
     this.replayRecordTimer = 0;
 
+    // Reload unified flight settings & reset transient toggle/input states
+    this.flightSettings = loadFlightSettings();
+    this.flightAssistMode = this.flightSettings.assist.preset;
+    this.boostToggleOn = false;
+    this.driftToggleOn = false;
+    this.brakeToggleOn = false;
+    this.boostBurstQueued = false;
+    this.overdriveQueued = false;
+    this.manualCameraOverrideTimer = 0;
+    this.installInputSafetyListeners();
+
     // Shared team lives setup
     this.sharedTeamLives = {};
     for (const t of this.activeVariant.teams) {
@@ -509,6 +579,12 @@ export class JuggernautCombatDirector {
     }
 
     this.spawnVariantShips(trainingDef?.enemyCount, trainingDef?.startDamagedComponents);
+
+    if (this.playerShip) {
+      const pDef = getShipClassDef(this.playerShip.classId);
+      this.playerFlightRuntime = createInitialFlightPhysicsRuntime(pDef);
+      this.lastActiveMaxSpeed = pDef.flightProfile.maxSpeed;
+    }
 
     const playerClassDef = getShipClassDef(this.currentConfig.playerClassId);
     juggernautAudio.startEngineHum(playerClassDef.weightClass === 'CAPITAL' ? 42 : 66);
@@ -718,9 +794,18 @@ export class JuggernautCombatDirector {
           rotY = northSide ? Math.PI : 0;
         }
 
+        const playerCatalogId = this.currentConfig.playerShipId;
+        const aiCatalogShip =
+          CENTRAL_SHIP_CATALOG[(globalIdx * 47 + 13) % CENTRAL_SHIP_CATALOG.length];
+        const shipDefId = isPlayer
+          ? playerCatalogId && playerCatalogId.trim().length > 0
+            ? playerCatalogId
+            : chosenClass
+          : aiCatalogShip?.id || chosenClass;
+        const resolvedLoadout = getShipAbilityLoadout(shipDefId);
         const label = isPlayer
-          ? `${getShipClassDef(chosenClass).codename} (YOU)`
-          : `${team.isTitanTeam ? 'TITAN' : team.label.split(' ')[0].toUpperCase()} #${s + 1}`;
+          ? `${resolvedLoadout.shipName} (YOU)`
+          : `${team.isTitanTeam ? 'TITAN' : team.label.split(' ')[0].toUpperCase()} #${s + 1} · ${resolvedLoadout.shipName.split(' ')[0]}`;
 
         const ship = this.createShipEntity({
           id: isPlayer ? 'player_ship' : `ai_${team.id.toLowerCase()}_${s}`,
@@ -729,6 +814,7 @@ export class JuggernautCombatDirector {
           faction: isFFA ? (`FFA` as JuggernautFaction) : team.faction,
           isPlayer,
           classId: chosenClass,
+          shipDefId,
           cosmeticId: isPlayer ? this.currentConfig.playerCosmeticId : undefined,
           isTitan: team.isTitanTeam,
           upgradeLevel: isPlayer ? playerUpgrade : 0,
@@ -780,6 +866,7 @@ export class JuggernautCombatDirector {
     faction: JuggernautFaction;
     isPlayer: boolean;
     classId: SpaceshipClassId;
+    shipDefId?: string;
     cosmeticId?: string;
     isTitan: boolean;
     upgradeLevel: number;
@@ -793,16 +880,39 @@ export class JuggernautCombatDirector {
   }): CombatShipState {
     const classDef = getShipClassDef(params.classId);
     const upgradeMult = getUpgradeMultiplier(classDef, params.upgradeLevel);
+    const resolvedShipDefId = params.shipDefId || params.classId;
+    // Blend individual catalog ship stats so every spacecraft preserves its own flight & combat identity
+    const catalogDef =
+      resolvedShipDefId.startsWith('VR-') ? getShipDefinition(resolvedShipDefId) : null;
+    const tuning = catalogDef ? deriveCatalogFlightTuning(catalogDef) : null;
+
     const built = buildJuggernautSpaceship(classDef, params.cosmeticId, params.accentHex, this.isSoftwareGl);
     built.group.position.copy(params.position);
     built.group.rotation.set(0, params.rotationY, 0, 'YXZ');
     this.combatGroup.add(built.group);
 
-    const components = createInitialComponents(classDef, params.healthScale, upgradeMult);
-    const shields = createInitialShields(classDef, params.shieldScale * upgradeMult);
+    const components = createInitialComponents(
+      classDef,
+      params.healthScale * (tuning?.hullMult ?? 1),
+      upgradeMult
+    );
+    if (tuning) {
+      components.maxArmor = Math.round(components.maxArmor * tuning.armorMult);
+      components.armor = components.maxArmor;
+    }
+    const shields = createInitialShields(classDef, params.shieldScale * upgradeMult * (tuning?.shieldMult ?? 1));
     const reactor = createInitialReactor(classDef);
+    if (tuning) {
+      reactor.maxEnergy = Math.round(reactor.maxEnergy * tuning.energyMult);
+      reactor.energy = reactor.maxEnergy;
+      reactor.maxHeat = Math.round(reactor.maxHeat * tuning.coolingMult);
+    }
     const transformation = createInitialTransformation(classDef);
     const flight = createInitialFlightState(classDef);
+    if (tuning) {
+      flight.boostMax = Math.round(flight.boostMax * tuning.boostCapMult);
+      flight.boostCharge = flight.boostMax;
+    }
     const weaponSlots = createInitialWeaponRuntimes(classDef);
 
     const abilities: CombatShipState['abilities'] = {};
@@ -830,7 +940,7 @@ export class JuggernautCombatDirector {
       role: params.role,
       faction: params.faction,
       isPlayer: params.isPlayer,
-      shipDefId: params.classId,
+      shipDefId: resolvedShipDefId,
       classId: params.classId,
       cosmeticId: params.cosmeticId || classDef.defaultCosmeticId,
       personality: assignPersonality(params.seedIdx ?? 0),
@@ -859,9 +969,9 @@ export class JuggernautCombatDirector {
       isAlive: true,
       isDisabled: false,
       reviveProgress: 0,
-      maxSpeed: classDef.flightProfile.maxSpeed,
-      turnSpeed: classDef.flightProfile.yawRate,
-      acceleration: classDef.flightProfile.acceleration,
+      maxSpeed: classDef.flightProfile.maxSpeed * (tuning?.maxSpeedMult ?? 1),
+      turnSpeed: classDef.flightProfile.yawRate * (tuning?.turnMult ?? 1),
+      acceleration: classDef.flightProfile.acceleration * (tuning?.accelMult ?? 1),
       boostMultiplier: classDef.flightProfile.boostMultiplier,
       isBoosting: false,
       boostCharge: flight.boostCharge,
@@ -920,7 +1030,7 @@ export class JuggernautCombatDirector {
         );
       }
 
-      // Tick player class-specific 6-slot ability cooldowns, active buffs & ultimate charge
+      // Tick player & AI exact 5-ability cooldowns, active buffs, ultimate charge & automatic passives
       for (const k of Object.keys(this.classAbilityCooldowns)) {
         if (this.classAbilityCooldowns[k] > 0) {
           this.classAbilityCooldowns[k] = Math.max(0, this.classAbilityCooldowns[k] - dt);
@@ -933,62 +1043,81 @@ export class JuggernautCombatDirector {
       }
       if (this.precisionLockRemaining > 0) this.precisionLockRemaining = Math.max(0, this.precisionLockRemaining - dt);
       if (this.overchargeWeaponsRemaining > 0) this.overchargeWeaponsRemaining = Math.max(0, this.overchargeWeaponsRemaining - dt);
+
+      const playerLoadout = this.playerShip ? getShipAbilityLoadout(this.playerShip.shipDefId) : null;
       if (this.ultimateActiveRemaining > 0) {
         this.ultimateActiveRemaining = Math.max(0, this.ultimateActiveRemaining - dt);
       } else {
-        // Passive ultimate charge rate (~3.2%/sec + combat bonuses)
-        this.ultimateCharge = Math.min(100, this.ultimateCharge + (this.infiniteEnergyTraining ? 25 : 3.2) * dt);
+        const rateMult = playerLoadout?.ultimate.chargeRateMultiplier ?? 1.0;
+        this.ultimateCharge = Math.min(100, this.ultimateCharge + (this.infiniteEnergyTraining ? 25 : 3.2 * rateMult) * dt);
       }
 
-      // Tick passive ability for player ship
-      if (this.playerShip && this.playerShip.isAlive) {
-        const kit = getClassAbilityKit(this.playerShip.classId);
-        const pShip = this.playerShip;
-        switch (kit.passive.effectKind) {
+      // Tick cooldowns, actives, ultimate charge, and exact automatic passive for EVERY alive ship (player & AI)
+      for (const s of this.ships) {
+        if (!s.isAlive) continue;
+        const cds = this.shipAbilityCooldowns[s.id];
+        if (cds) {
+          for (const k of Object.keys(cds)) {
+            if (cds[k] > 0) cds[k] = Math.max(0, cds[k] - dt);
+          }
+        }
+        const acts = this.shipAbilityActives[s.id];
+        if (acts) {
+          for (const k of Object.keys(acts)) {
+            if (acts[k] > 0) acts[k] = Math.max(0, acts[k] - dt);
+          }
+        }
+        const loadout = getShipAbilityLoadout(s.shipDefId);
+        if (!s.isPlayer) {
+          const prevUlt = this.shipUltimateCharge[s.id] ?? 20;
+          this.shipUltimateCharge[s.id] = Math.min(100, prevUlt + 2.6 * loadout.ultimate.chargeRateMultiplier * dt);
+        }
+        const pStrength = loadout.passive.strength || 2.5;
+        switch (loadout.passive.effectKind) {
           case 'ARMOR_PLATING':
-            if (pShip.underFireTimer <= 0) {
-              pShip.components.armor = Math.min(pShip.components.maxArmor, pShip.components.armor + 3.5 * dt);
+            if (s.underFireTimer <= 0) {
+              s.components.armor = Math.min(s.components.maxArmor, s.components.armor + pStrength * dt);
             }
             break;
           case 'BASTION_REGEN':
-            if (pShip.components.armor > pShip.components.maxArmor * 0.5) {
-              pShip.shields.front = Math.min(pShip.shields.maxPerArc, pShip.shields.front + 2.2 * dt);
-              pShip.shields.rear = Math.min(pShip.shields.maxPerArc, pShip.shields.rear + 2.2 * dt);
-              pShip.shields.left = Math.min(pShip.shields.maxPerArc, pShip.shields.left + 2.2 * dt);
-              pShip.shields.right = Math.min(pShip.shields.maxPerArc, pShip.shields.right + 2.2 * dt);
+            if (s.components.armor > s.components.maxArmor * 0.5) {
+              s.shields.front = Math.min(s.shields.maxPerArc, s.shields.front + pStrength * 0.85 * dt);
+              s.shields.rear = Math.min(s.shields.maxPerArc, s.shields.rear + pStrength * 0.85 * dt);
+              s.shields.left = Math.min(s.shields.maxPerArc, s.shields.left + pStrength * 0.85 * dt);
+              s.shields.right = Math.min(s.shields.maxPerArc, s.shields.right + pStrength * 0.85 * dt);
             }
             break;
           case 'SLIPSTREAM_CHAIN':
-            if (pShip.flight.isDrifting || pShip.flight.boostChainCount > 0) {
-              pShip.flight.boostCharge = Math.min(pShip.flight.boostMax, pShip.flight.boostCharge + 8 * dt);
+            if (s.flight.isDrifting || s.flight.boostChainCount > 0) {
+              s.flight.boostCharge = Math.min(s.flight.boostMax, s.flight.boostCharge + Math.max(6, pStrength) * dt);
             }
             break;
           case 'RAIL_CAPACITOR':
-            pShip.reactor.energy = Math.min(pShip.reactor.maxEnergy, pShip.reactor.energy + 3.2 * dt);
+            s.reactor.energy = Math.min(s.reactor.maxEnergy, s.reactor.energy + pStrength * dt);
             break;
           case 'FLEET_LINK': {
             const allyNear = this.ships.some(
-              (s) => s.isAlive && !s.isPlayer && s.faction === pShip.faction && s.position.distanceTo(pShip.position) < 420
+              (other) => other.isAlive && other.id !== s.id && other.faction === s.faction && other.position.distanceTo(s.position) < 420
             );
-            if (allyNear) pShip.reactor.energy = Math.min(pShip.reactor.maxEnergy, pShip.reactor.energy + 5.0 * dt);
+            if (allyNear) s.reactor.energy = Math.min(s.reactor.maxEnergy, s.reactor.energy + Math.max(3.8, pStrength) * dt);
             break;
           }
           case 'REACTOR_FLOW':
-            pShip.reactor.heat = Math.max(0, pShip.reactor.heat - 7.0 * dt);
+            s.reactor.heat = Math.max(0, s.reactor.heat - Math.max(5.5, pStrength) * dt);
             break;
           case 'LOW_SIGNATURE':
-            pShip.flight.evadeCooldown = Math.max(0, pShip.flight.evadeCooldown - 0.5 * dt);
+            s.flight.evadeCooldown = Math.max(0, s.flight.evadeCooldown - 0.5 * dt);
             break;
           case 'SIEGE_STABILIZER':
-            pShip.components.armor = Math.min(pShip.components.maxArmor, pShip.components.armor + 2.0 * dt);
+            s.components.armor = Math.min(s.components.maxArmor, s.components.armor + pStrength * 0.85 * dt);
             break;
           case 'ADAPTIVE_CORE':
-            pShip.components.engines = Math.min(100, pShip.components.engines + 1.8 * dt);
-            pShip.components.weapons = Math.min(100, pShip.components.weapons + 1.8 * dt);
+            s.components.engines = Math.min(100, s.components.engines + pStrength * 0.8 * dt);
+            s.components.weapons = Math.min(100, s.components.weapons + pStrength * 0.8 * dt);
             break;
           case 'SINGULARITY_SIPHON':
-            pShip.reactor.energy = Math.min(pShip.reactor.maxEnergy, pShip.reactor.energy + 2.6 * dt);
-            pShip.shields.front = Math.min(pShip.shields.maxPerArc, pShip.shields.front + 1.4 * dt);
+            s.reactor.energy = Math.min(s.reactor.maxEnergy, s.reactor.energy + pStrength * 0.9 * dt);
+            s.shields.front = Math.min(s.shields.maxPerArc, s.shields.front + pStrength * 0.5 * dt);
             break;
         }
       }
@@ -1011,22 +1140,112 @@ export class JuggernautCombatDirector {
     return this.getTelemetry();
   }
 
+  private installInputSafetyListeners() {
+    if (typeof window === 'undefined') return;
+    if (!this.disposeGamepadListeners) {
+      this.disposeGamepadListeners = registerGamepadLifecycleListeners((connected, name) => {
+        this.lastGamepadConnected = connected;
+        if (!connected) {
+          this.gamepadSteerX = 0;
+          this.gamepadPitchY = 0;
+          this.gamepadRollInput = 0;
+          this.gamepadBrakeHeld = false;
+          this.gamepadDriftHeld = false;
+          this.gamepadBoostHeld = false;
+          this.gamepadFirePrimary = false;
+          this.gamepadFireSecondary = false;
+          this.addNotification('GAMEPAD DISCONNECTED', 'WARNING', 'text-amber-300');
+        } else {
+          this.addNotification(`GAMEPAD: ${name.slice(0, 22).toUpperCase()}`, 'ABILITY', 'text-purple-300');
+        }
+      });
+    }
+    if (!this.windowBlurHandler) {
+      this.windowBlurHandler = () => this.releaseAllInputs();
+      window.addEventListener('blur', this.windowBlurHandler);
+    }
+    if (!this.visibilityHandler && typeof document !== 'undefined') {
+      this.visibilityHandler = () => {
+        if (document.hidden) this.releaseAllInputs();
+      };
+      document.addEventListener('visibilitychange', this.visibilityHandler);
+    }
+  }
+
+  public releaseAllInputs() {
+    this.keysDown = {};
+    this.directionalInput.forward = false;
+    this.directionalInput.backward = false;
+    this.directionalInput.left = false;
+    this.directionalInput.right = false;
+    this.directionalInput.up = false;
+    this.directionalInput.down = false;
+    this.joystickSteerX = 0;
+    this.joystickPitchY = 0;
+    this.strafeInputX = 0;
+    this.verticalInputY = 0;
+    this.rightStickYaw = 0;
+    this.rightStickPitch = 0;
+    this.mouseYawRate = 0;
+    this.mousePitchRate = 0;
+    this.isTouchFiring = false;
+    this.isTouchBoosting = false;
+    this.isSecondaryHeld = false;
+    this.rollLeftTouch = false;
+    this.rollRightTouch = false;
+    this.gamepadSteerX = 0;
+    this.gamepadPitchY = 0;
+    this.gamepadRollInput = 0;
+    this.gamepadBrakeHeld = false;
+    this.gamepadDriftHeld = false;
+    this.gamepadBoostHeld = false;
+    this.gamepadFirePrimary = false;
+    this.gamepadFireSecondary = false;
+    this.boostToggleOn = false;
+    this.driftToggleOn = false;
+    this.brakeToggleOn = false;
+    this.boostBurstQueued = false;
+    this.overdriveQueued = false;
+  }
+
+  public reloadFlightSettings(next?: FlightSettingsProfile) {
+    this.flightSettings = next ? next : loadFlightSettings();
+    this.flightAssistMode = this.flightSettings.assist.preset;
+  }
+
   private pollGamepadForPlayer() {
-    const pad = pollGamepadInput();
+    const pad = pollGamepadInput(this.flightSettings.gamepad);
     this.lastGamepadConnected = Boolean(pad);
-    if (!pad || !this.playerShip || !this.playerShip.isAlive) return;
-    this.joystickSteerX = pad.steerX;
-    this.joystickPitchY = pad.pitchY;
-    this.isTouchFiring = pad.firePrimary;
-    this.isSecondaryHeld = pad.fireSecondary;
-    this.isTouchBoosting = pad.boost;
-    this.playerShip.flight.isBraking = pad.brake;
+    if (!pad || !this.playerShip || !this.playerShip.isAlive) {
+      this.gamepadSteerX = 0;
+      this.gamepadPitchY = 0;
+      this.gamepadRollInput = 0;
+      this.gamepadBrakeHeld = false;
+      this.gamepadDriftHeld = false;
+      this.gamepadBoostHeld = false;
+      this.gamepadFirePrimary = false;
+      this.gamepadFireSecondary = false;
+      return;
+    }
+    this.gamepadSteerX = pad.steerX;
+    this.gamepadPitchY = pad.pitchY;
+    this.rightStickYaw = pad.rightStickX;
+    this.rightStickPitch = pad.rightStickY;
+    this.gamepadRollInput = (pad.rollLeft ? 1 : 0) - (pad.rollRight ? 1 : 0);
+    this.gamepadFirePrimary = pad.firePrimary;
+    this.gamepadFireSecondary = pad.fireSecondary;
+    this.gamepadBoostHeld = pad.boost;
+    this.gamepadDriftHeld = pad.drift;
+    this.gamepadBrakeHeld = pad.brake;
     if (pad.transformPressed) this.triggerTransformation();
     if (pad.specialPressed) this.triggerClassAbility(1);
     if (pad.signaturePressed) this.triggerClassAbility(2);
-    if (pad.barrelRollLeft) this.triggerBarrelRoll(-1);
-    if (pad.barrelRollRight) this.triggerBarrelRoll(1);
+    if (pad.barrelRollPressed) this.triggerBarrelRoll(1);
     if (pad.evadePressed) this.triggerEvade();
+    if (pad.reverseTurnPressed) this.triggerManoeuvre('REVERSE_TURN');
+    if (pad.cameraSwitchPressed) this.cycleCameraMode();
+    if (pad.targetLockPressed) this.toggleTargetLock();
+    if (pad.cycleTargetPressed) this.cycleTarget();
   }
 
   private updateShips(dt: number) {
@@ -1152,11 +1371,15 @@ export class JuggernautCombatDirector {
       ship.maxShield = getMaxTotalShield(ship.shields);
       ship.boostCharge = ship.flight.boostCharge;
 
-      // Sync 3D mesh + animated transformation rig
+      // Sync 3D mesh + animated transformation rig (including active manoeuvre roll/flip)
       if (ship.mesh) {
         ship.mesh.position.copy(ship.position);
         ship.mesh.rotation.copy(ship.rotation);
-        if (ship.flight.barrelRollTimer > 0) {
+        if (ship.isPlayer && this.playerFlightRuntime) {
+          const mr = this.playerFlightRuntime.manoeuvre;
+          if (Math.abs(mr.rollSpinRad) > 0.001) ship.mesh.rotateZ(mr.rollSpinRad);
+          if (Math.abs(mr.flipPitchRad) > 0.001) ship.mesh.rotateX(mr.flipPitchRad);
+        } else if (ship.flight.barrelRollTimer > 0) {
           const rollRatio = 1 - ship.flight.barrelRollTimer / 0.55;
           ship.mesh.rotateZ(rollRatio * Math.PI * 2 * ship.flight.barrelRollDirection);
         }
@@ -1178,116 +1401,174 @@ export class JuggernautCombatDirector {
     dt: number,
     lowGravRift: boolean
   ) {
-    const perf = getComponentPerformanceMultipliers(ship.components);
-    const fp = classDef.flightProfile;
-
-    const fwdKey = this.keysDown['KeyW'] || this.keysDown['ArrowUp'] || this.directionalInput.forward;
-    const backKey = this.keysDown['KeyS'] || this.keysDown['ArrowDown'] || this.directionalInput.backward;
-    const leftKey = this.keysDown['KeyA'] || this.keysDown['ArrowLeft'] || this.directionalInput.left;
-    const rightKey = this.keysDown['KeyD'] || this.keysDown['ArrowRight'] || this.directionalInput.right;
-    const upKey = this.keysDown['KeyU'] || this.directionalInput.up;
-    const downKey = this.keysDown['KeyJ'] || this.directionalInput.down;
-    const boostKey =
-      this.keysDown['ShiftLeft'] || this.keysDown['ShiftRight'] || this.isTouchBoosting;
-    const brakeKey = this.keysDown['KeyX'] || ship.flight.isBraking;
-    const firePrimary = this.keysDown['Space'] || this.isTouchFiring;
-    const fireSecondary = this.keysDown['KeyF'] || this.isSecondaryHeld;
-
-    const steerInput =
-      (leftKey ? 1 : 0) - (rightKey ? 1 : 0) - this.joystickSteerX - this.rightStickYaw;
-    const pitchInput =
-      (upKey ? 1 : 0) - (downKey ? 1 : 0) - this.joystickPitchY - this.rightStickPitch;
-
-    const assistTurnMult = this.flightAssistMode === 'ASSISTED' ? 0.92 : this.flightAssistMode === 'MANUAL' ? 1.15 : 1.0;
-    const turnRate = fp.yawRate * stageCfg.statMultipliers.turnRate * perf.turnMult * assistTurnMult;
-    ship.rotation.y += (steerInput * turnRate + this.mouseYawRate) * dt;
-    ship.rotation.x = THREE.MathUtils.clamp(
-      ship.rotation.x + (pitchInput * fp.pitchRate * 0.75 + this.mousePitchRate) * dt,
-      -0.75,
-      0.75
-    );
-    // Flight assist auto-leveling
-    if (this.flightAssistMode === 'ASSISTED' && Math.abs(pitchInput) < 0.05) {
-      ship.rotation.x = THREE.MathUtils.lerp(ship.rotation.x, 0, Math.min(1, dt * 3.2));
-    } else if (this.flightAssistMode === 'HYBRID' && Math.abs(pitchInput) < 0.05) {
-      ship.rotation.x = THREE.MathUtils.lerp(ship.rotation.x, 0, Math.min(1, dt * 1.1));
+    if (!this.playerFlightRuntime) {
+      this.playerFlightRuntime = createInitialFlightPhysicsRuntime(classDef);
     }
-    const bankTarget = this.flightAssistMode === 'MANUAL' ? steerInput * 0.58 : steerInput * 0.38;
-    ship.rotation.z = THREE.MathUtils.lerp(ship.rotation.z, bankTarget, Math.min(1, dt * (this.flightAssistMode === 'ASSISTED' ? 7 : 4.8)));
-    this.mouseYawRate *= 0.7;
-    this.mousePitchRate *= 0.7;
+    const rt = this.playerFlightRuntime;
+    const cfg = this.flightSettings;
+    const b = cfg.bindings;
+    const classicMode = cfg.bindingPreset === 'CLASSIC';
 
+    // Gather unified 6-axis inputs across Keyboard, Mouse, Mobile Touch & Gamepad
+    const fwdPressed = Boolean(
+      this.keysDown[b.thrustForward] || this.keysDown['ArrowUp'] || this.directionalInput.forward
+    );
+    const revPressed = Boolean(
+      this.keysDown[b.thrustReverse] || this.keysDown['ArrowDown'] || this.directionalInput.backward
+    );
+    const leftPressed = Boolean(
+      this.keysDown[b.strafeLeft] || this.keysDown['ArrowLeft'] || this.directionalInput.left
+    );
+    const rightPressed = Boolean(
+      this.keysDown[b.strafeRight] || this.keysDown['ArrowRight'] || this.directionalInput.right
+    );
+    const upPressed = Boolean(this.keysDown[b.verticalUp] || this.directionalInput.up);
+    const downPressed = Boolean(this.keysDown[b.verticalDown] || this.directionalInput.down);
+    const rollLPressed = Boolean(this.keysDown[b.rollLeft] || this.rollLeftTouch);
+    const rollRPressed = Boolean(this.keysDown[b.rollRight] || this.rollRightTouch);
+
+    const boostHeld = cfg.boostHoldMode
+      ? Boolean(this.keysDown[b.boost] || this.keysDown['ShiftRight'] || this.isTouchBoosting || this.gamepadBoostHeld)
+      : this.boostToggleOn || this.isTouchBoosting || this.gamepadBoostHeld;
+    const driftHeld = cfg.driftHoldMode
+      ? Boolean(this.keysDown[b.drift] || this.keysDown['AltRight'] || this.gamepadDriftHeld || ship.flight.isDrifting)
+      : this.driftToggleOn || this.gamepadDriftHeld || ship.flight.isDrifting;
+    const brakeHeld = cfg.brakeHoldMode
+      ? Boolean(this.keysDown[b.brake] || this.gamepadBrakeHeld || ship.flight.isBraking)
+      : this.brakeToggleOn || this.gamepadBrakeHeld || ship.flight.isBraking;
+
+    const firePrimary = Boolean(
+      this.keysDown[b.firePrimary] || (classicMode ? this.keysDown['Space'] : false) || this.isTouchFiring || this.gamepadFirePrimary
+    );
+    const fireSecondary = Boolean(
+      this.keysDown[b.fireSecondary] || this.isSecondaryHeld || this.gamepadFireSecondary
+    );
+
+    const yawSign = cfg.invertYaw ? -1 : 1;
+    const pitchSign = cfg.invertPitch ? -1 : 1;
+    const strafeSign = cfg.invertStrafe ? -1 : 1;
+
+    // Compose zero-GC SixAxisInputCommand
+    // Flight joystick drives full 2D X + Z movement (UP/DOWN = forward/reverse, LEFT/RIGHT = strafe left/right, smooth diagonals).
+    // Vertical Y (UP/DN buttons), yaw, and pitch (AIM/CAM stick) remain untouched.
+    const stickFwd = -this.joystickPitchY * cfg.mobile.joystickSensitivity;
+    const stickStrafe = this.joystickSteerX * cfg.mobile.joystickSensitivity;
+    _sixAxisInput.forward = THREE.MathUtils.clamp(
+      (fwdPressed ? 1 : 0) - (revPressed ? 1 : 0) + stickFwd - this.gamepadPitchY * 0.9,
+      -1,
+      1
+    );
+    // In PRO mode, A/D strafe laterally; in CLASSIC mode, A/D yaw smoothly
+    const rawStrafeKey = (rightPressed ? 1 : 0) - (leftPressed ? 1 : 0);
+    _sixAxisInput.strafe = THREE.MathUtils.clamp(
+      ((classicMode ? 0 : rawStrafeKey) + stickStrafe + this.strafeInputX + this.gamepadSteerX) * strafeSign,
+      -1,
+      1
+    );
+    _sixAxisInput.vertical = THREE.MathUtils.clamp(
+      (upPressed ? 1 : 0) - (downPressed ? 1 : 0) + this.verticalInputY,
+      -1,
+      1
+    );
+    const rawYaw = (classicMode ? -rawStrafeKey : 0) - this.rightStickYaw * 0.85;
+    const rawPitch = -this.rightStickPitch * 0.8;
+
+    _sixAxisInput.yaw = THREE.MathUtils.clamp(rawYaw * yawSign * cfg.flightSensitivity, -1.5, 1.5);
+    _sixAxisInput.pitch = THREE.MathUtils.clamp(rawPitch * pitchSign * cfg.flightSensitivity, -1.5, 1.5);
+    _sixAxisInput.roll = THREE.MathUtils.clamp(
+      ((rollLPressed ? 1 : 0) - (rollRPressed ? 1 : 0) + this.gamepadRollInput) * cfg.flightSensitivity,
+      -1,
+      1
+    );
+    _sixAxisInput.boostHeld = boostHeld;
+    _sixAxisInput.boostBurstPressed = this.boostBurstQueued;
+    _sixAxisInput.overdrivePressed = this.overdriveQueued;
+    _sixAxisInput.driftHeld = driftHeld;
+    _sixAxisInput.brakeHeld = brakeHeld;
+    _sixAxisInput.hasMouseAim = Math.abs(this.mouseYawRate) > 0.0001 || Math.abs(this.mousePitchRate) > 0.0001;
+    _sixAxisInput.mouseYawDelta = this.mouseYawRate * yawSign;
+    _sixAxisInput.mousePitchDelta = this.mousePitchRate * pitchSign;
+
+    this.boostBurstQueued = false;
+    this.overdriveQueued = false;
+
+    // Frame-rate independent exponential decay on transient mouse look delta
+    const mouseDecay = Math.exp(-18 * dt);
+    this.mouseYawRate *= mouseDecay;
+    this.mousePitchRate *= mouseDecay;
+
+    // Compute local ship basis vectors (zero allocations)
     _vFwd.set(0, 0, -1).applyEuler(ship.rotation).normalize();
     _vRight.set(1, 0, 0).applyEuler(ship.rotation).normalize();
-    ship.forward.copy(_vFwd);
+    _vUpBasis.set(0, 1, 0).applyEuler(ship.rotation).normalize();
+    _basisScratch.fx = _vFwd.x; _basisScratch.fy = _vFwd.y; _basisScratch.fz = _vFwd.z;
+    _basisScratch.rx = _vRight.x; _basisScratch.ry = _vRight.y; _basisScratch.rz = _vRight.z;
+    _basisScratch.ux = _vUpBasis.x; _basisScratch.uy = _vUpBasis.y; _basisScratch.uz = _vUpBasis.z;
 
-    // 6-axis strafe & vertical thruster application
-    if (Math.abs(this.strafeInputX) > 0.04) {
-      ship.velocity.addScaledVector(_vRight, this.strafeInputX * fp.strafeThrust * dt);
-    }
-    if (Math.abs(this.verticalInputY) > 0.04) {
-      ship.velocity.addScaledVector(_vUp, this.verticalInputY * fp.verticalThrust * dt);
-    }
-
-    // Drift gauge management
-    if (ship.flight.isDrifting) {
-      this.driftGauge = Math.max(0, this.driftGauge - 22 * dt);
-      if (this.driftGauge <= 0) ship.flight.isDrifting = false;
-    } else {
-      this.driftGauge = Math.min(100, this.driftGauge + 18 * dt);
-    }
-
-    // Boost & boost chains
-    const wantBoost = boostKey && ship.flight.boostCharge > 4 && !brakeKey;
-    if (wantBoost && !ship.isBoosting) {
-      if (ship.flight.boostChainTimer > 0) {
-        ship.flight.boostChainCount = Math.min(fp.maxBoostChain, ship.flight.boostChainCount + 1);
-      } else {
-        ship.flight.boostChainCount = 1;
-      }
-      ship.flight.boostChainTimer = fp.boostChainWindowSec;
-    }
-    ship.isBoosting = wantBoost;
-    if (ship.isBoosting) {
-      ship.flight.boostCharge = Math.max(0, ship.flight.boostCharge - fp.boostDrainPerSec * dt);
-    } else {
-      const regenMult = lowGravRift ? 1.5 : 1.0;
-      ship.flight.boostCharge = Math.min(
-        ship.flight.boostMax,
-        ship.flight.boostCharge + fp.boostRegenPerSec * regenMult * dt
-      );
-    }
-
-    const speedMult = getFlightSpeedMultiplier(
-      ship.reactor,
-      ship.flight,
-      ship.components,
+    const effParams = computeEffectiveFlightParams(
+      classDef,
       stageCfg,
-      ship.isBoosting,
-      fp.boostMultiplier
-    ) * (this.ultimateActiveRemaining > 0 ? 1.2 : 1.0);
-    const maxSpeed = fp.maxSpeed * speedMult;
-
-    if (fwdKey || ship.isBoosting) {
-      ship.velocity.addScaledVector(_vFwd, fp.acceleration * stageCfg.statMultipliers.acceleration * dt);
-    } else if (backKey) {
-      ship.velocity.addScaledVector(_vFwd, -fp.acceleration * fp.reverseSpeedRatio * dt);
+      ship.reactor,
+      ship.components,
+      cfg.arcadeRealisticBalance,
+      {
+        lowGravRift,
+        ultimateActive: this.ultimateActiveRemaining > 0,
+      }
+    );
+    const catalogDef = ship.shipDefId?.startsWith('VR-') ? getShipDefinition(ship.shipDefId) : null;
+    if (catalogDef) {
+      const tuning = deriveCatalogFlightTuning(catalogDef);
+      effParams.maxSpeed *= tuning.maxSpeedMult;
+      effParams.reverseMaxSpeed *= tuning.maxSpeedMult;
+      effParams.acceleration *= tuning.accelMult;
+      effParams.strafeThrust *= tuning.accelMult;
+      effParams.verticalThrust *= tuning.accelMult;
+      effParams.yawRate *= tuning.turnMult;
+      effParams.pitchRate *= tuning.turnMult;
+      effParams.rollRate *= tuning.turnMult;
+      effParams.angularAccel *= tuning.turnMult;
+      effParams.driftIntensity *= tuning.driftMult;
     }
 
-    if (brakeKey) {
-      const drag = Math.max(0, 1 - dt * 5.2);
-      ship.velocity.multiplyScalar(drag);
-    } else {
-      const baseDrag = this.flightAssistMode === 'MANUAL' ? Math.max(fp.linearDrag, 0.9) : this.flightAssistMode === 'ASSISTED' ? Math.min(fp.linearDrag, 0.68) : fp.linearDrag;
-      const drag = Math.pow(ship.flight.isDrifting ? fp.driftRetention : baseDrag, dt * 1.8);
-      ship.velocity.multiplyScalar(drag);
+    const stepRes = stepSixAxisFlight(
+      dt,
+      _sixAxisInput,
+      ship.rotation,
+      ship.velocity,
+      _basisScratch,
+      rt,
+      effParams,
+      cfg.assist,
+      ship.transformation,
+      ship.reactor,
+      this.infiniteEnergyTraining
+    );
+
+    if (stepRes.overheatedNow) {
+      juggernautAudio.playOverheatWarning();
+      this.addNotification('BOOSTER OVERHEATED — COOLING', 'WARNING', 'text-amber-300');
+      triggerGamepadVibration(220, 0.3, 0.6, cfg.gamepad.vibrationEnabled);
     }
 
-    if (ship.velocity.length() > maxSpeed) {
-      ship.velocity.setLength(maxSpeed);
-    }
-
+    // Recompute updated forward vector and integrate world position
+    _vFwd.set(0, 0, -1).applyEuler(ship.rotation).normalize();
+    ship.forward.copy(_vFwd);
     ship.position.addScaledVector(ship.velocity, dt);
+
+    // Sync legacy flight runtime scalars so existing HUD & systems stay aligned
+    this.lastActiveMaxSpeed = stepRes.activeMaxSpeed;
+    this.driftGauge = rt.drift.gauge;
+    ship.isBoosting = rt.boost.isBoosting;
+    ship.boostCharge = rt.boost.charge;
+    ship.flight.boostCharge = rt.boost.charge;
+    ship.flight.boostMax = rt.boost.maxCharge;
+    ship.flight.boostChainCount = rt.boost.chainCount;
+    ship.flight.boostChainTimer = rt.boost.chainTimer;
+    ship.flight.isDrifting = rt.drift.active;
+    if (rt.manoeuvre.invulnRemaining > 0) {
+      ship.spawnInvulnTimer = Math.max(ship.spawnInvulnTimer, rt.manoeuvre.invulnRemaining);
+    }
 
     // Firing
     if (firePrimary) this.fireWeaponSlot(ship, 'PRIMARY');
@@ -1368,15 +1649,17 @@ export class JuggernautCombatDirector {
       aimPos = _vTemp2.copy(targetShip.position).lerp(_vLead, decision.effectiveLeadAccuracy);
     }
 
+    const aiCatalogDef = ship.shipDefId?.startsWith('VR-') ? getShipDefinition(ship.shipDefId) : null;
+    const aiTuning = aiCatalogDef ? deriveCatalogFlightTuning(aiCatalogDef) : null;
     if (aimPos) {
       _vTemp.subVectors(aimPos, ship.position);
       const dist = _vTemp.length();
       if (dist > 1) {
         _mLook.lookAt(ship.position, aimPos, _vUp);
         _qTemp.setFromRotationMatrix(_mLook);
-        const curQ = new THREE.Quaternion().setFromEuler(ship.rotation);
-        curQ.slerp(_qTemp, Math.min(1, dt * classDef.flightProfile.yawRate * perf.turnMult));
-        ship.rotation.setFromQuaternion(curQ, 'YXZ');
+        _qCur.setFromEuler(ship.rotation);
+        _qCur.slerp(_qTemp, Math.min(1, dt * classDef.flightProfile.yawRate * perf.turnMult * (aiTuning?.turnMult ?? 1)));
+        ship.rotation.setFromQuaternion(_qCur, 'YXZ');
       }
 
       _vFwd.set(0, 0, -1).applyEuler(ship.rotation).normalize();
@@ -1391,15 +1674,17 @@ export class JuggernautCombatDirector {
         decision.shouldBoost,
         classDef.flightProfile.boostMultiplier
       );
-      const maxSpd = classDef.flightProfile.maxSpeed * speedMult;
+      const maxSpd = classDef.flightProfile.maxSpeed * speedMult * (aiTuning?.maxSpeedMult ?? 1);
+      const aiAccel = classDef.flightProfile.acceleration * (aiTuning?.accelMult ?? 1);
+      const aiStrafe = classDef.flightProfile.strafeThrust * (aiTuning?.accelMult ?? 1);
 
       if (decision.stance === 'RETREAT_REPAIR' || dist > decision.desiredRange) {
-        ship.velocity.addScaledVector(_vFwd, classDef.flightProfile.acceleration * dt);
+        ship.velocity.addScaledVector(_vFwd, aiAccel * dt);
       } else if (decision.stance === 'KITE' || dist < decision.desiredRange * 0.55) {
-        ship.velocity.addScaledVector(_vFwd, -classDef.flightProfile.acceleration * 0.7 * dt);
-        ship.velocity.addScaledVector(_vRight, classDef.flightProfile.strafeThrust * 0.85 * dt);
+        ship.velocity.addScaledVector(_vFwd, -aiAccel * 0.7 * dt);
+        ship.velocity.addScaledVector(_vRight, aiStrafe * 0.85 * dt);
       } else {
-        ship.velocity.addScaledVector(_vRight, classDef.flightProfile.strafeThrust * 0.65 * dt);
+        ship.velocity.addScaledVector(_vRight, aiStrafe * 0.65 * dt);
       }
       ship.velocity.multiplyScalar(Math.pow(0.76, dt * 2));
       if (ship.velocity.length() > maxSpd) ship.velocity.setLength(maxSpd);
@@ -1415,8 +1700,11 @@ export class JuggernautCombatDirector {
           if (decision.shouldFireSecondary) {
             this.fireWeaponSlot(ship, 'SECONDARY', targetShip, decision.effectiveSpreadRad);
           }
-          if (decision.shouldUseSpecial) this.fireWeaponSlot(ship, 'SPECIAL', targetShip);
-          if (decision.shouldUseSignature) this.fireWeaponSlot(ship, 'SIGNATURE', targetShip);
+          if (decision.shouldUseSpecial) this.triggerShipFiveAbility(ship, Math.random() < 0.5 ? 1 : 2, targetShip);
+          if (decision.shouldUseSignature) {
+            const ultReady = (this.shipUltimateCharge[ship.id] ?? 0) >= 100;
+            this.triggerShipFiveAbility(ship, ultReady ? 4 : 3, targetShip);
+          }
         }
       }
     }
@@ -1891,6 +2179,10 @@ export class JuggernautCombatDirector {
     ship.reactor = createInitialReactor(classDef);
     ship.isAlive = true;
     ship.spawnInvulnTimer = 3.0;
+    if (ship.isPlayer && this.playerFlightRuntime) {
+      resetFlightPhysicsState(this.playerFlightRuntime, true);
+      this.releaseAllInputs();
+    }
     if (ship.mesh) {
       ship.mesh.position.copy(ship.position);
       ship.mesh.visible = true;
@@ -2130,30 +2422,53 @@ export class JuggernautCombatDirector {
       }
     }
 
-    if (!targetShip) return;
     const scale = getShipClassDef(targetShip.classId).coreStats.scale;
     const zoom = Math.max(0.55, Math.min(2.0, this.cameraZoom));
+    const speedRatio = Math.min(1.5, targetShip.velocity.length() / Math.max(1, targetShip.maxSpeed));
+    const rt = targetShip.isPlayer ? this.playerFlightRuntime : null;
+    const isDrifting = Boolean(rt?.drift.active);
+    const isOverdrive = Boolean(rt?.boost.overdriveActive);
+    const isTransforming = Boolean(targetShip.transformation.isTransforming);
+    const activeManoeuvre = rt?.manoeuvre.activeId ?? null;
+
     _vFwd.set(0, 0, -1).applyEuler(targetShip.rotation).normalize();
     _vRight.set(1, 0, 0).applyEuler(targetShip.rotation).normalize();
 
     const desiredCamPos = _vTemp.copy(targetShip.position);
     const lookTarget = _vTemp2.copy(targetShip.position);
 
+    if (this.manualCameraOverrideTimer > 0) {
+      this.manualCameraOverrideTimer = Math.max(0, this.manualCameraOverrideTimer - safeDt);
+    }
+
+    const speedPullback = speedRatio * 5.2 * scale;
+    const transformPullback = isTransforming ? 7.5 * scale : 0;
+    const driftShift = isDrifting && rt ? THREE.MathUtils.clamp(rt.drift.slipAngleDeg / 55, 0, 1) * (rt.angVelYaw >= 0 ? -1 : 1) * 5.5 * scale : 0;
+
     if (this.cameraMode === 'COCKPIT' && !useSpectator) {
       desiredCamPos.addScaledVector(_vFwd, 4.5 * scale).add(_vOffset.set(0, 2.2 * scale, 0));
       lookTarget.addScaledVector(_vFwd, 120 * scale);
       this.camera.position.lerp(desiredCamPos, 1 - Math.exp(-16 * safeDt));
     } else if (this.cameraMode === 'COMBAT' && !useSpectator) {
-      const dist = (18 * scale + (targetShip.isBoosting ? 5 : 0)) * zoom;
+      const dist = (18 * scale + speedPullback * 0.7 + transformPullback * 0.6 + (targetShip.isBoosting ? 4.5 : 0)) * zoom;
       desiredCamPos
         .addScaledVector(_vFwd, -dist)
-        .addScaledVector(_vRight, 4.5 * scale)
+        .addScaledVector(_vRight, 4.2 * scale + driftShift * 0.6)
         .add(_vOffset.set(0, 6.5 * scale, 0));
-      lookTarget.addScaledVector(_vFwd, 42 * scale);
+      if (this.manualTargetId && this.manualCameraOverrideTimer <= 0) {
+        const tgt = this.ships.find((s) => s.id === this.manualTargetId && s.isAlive);
+        if (tgt) {
+          lookTarget.addScaledVector(_vFwd, 36 * scale).lerp(tgt.position, 0.28);
+        } else {
+          lookTarget.addScaledVector(_vFwd, 42 * scale);
+        }
+      } else {
+        lookTarget.addScaledVector(_vFwd, 42 * scale);
+      }
       this.camera.position.lerp(desiredCamPos, 1 - Math.exp(-9.5 * safeDt));
     } else if (this.cameraMode === 'CINEMATIC') {
-      this.freeCamAngle += safeDt * 0.35;
-      const orbitDist = 38 * scale * zoom;
+      this.freeCamAngle += safeDt * (isTransforming ? 0.85 : 0.32);
+      const orbitDist = (38 * scale + transformPullback) * zoom;
       desiredCamPos.set(
         targetShip.position.x + Math.sin(this.freeCamAngle) * orbitDist,
         targetShip.position.y + 14 * scale,
@@ -2162,7 +2477,7 @@ export class JuggernautCombatDirector {
       lookTarget.copy(targetShip.position).addScaledVector(_vFwd, 6 * scale);
       this.camera.position.lerp(desiredCamPos, 1 - Math.exp(-4.5 * safeDt));
     } else if (this.cameraMode === 'FREE') {
-      this.freeCamAngle += (this.rightStickYaw || 0) * safeDt * 2.2;
+      this.freeCamAngle += (this.rightStickYaw || 0) * safeDt * 2.2 * this.flightSettings.cameraSensitivity;
       const orbitDist = 44 * scale * zoom;
       desiredCamPos.set(
         targetShip.position.x + Math.sin(this.freeCamAngle) * orbitDist,
@@ -2172,14 +2487,17 @@ export class JuggernautCombatDirector {
       lookTarget.copy(targetShip.position);
       this.camera.position.lerp(desiredCamPos, 1 - Math.exp(-5.0 * safeDt));
     } else {
-      const dist = (26 * scale + (targetShip.isBoosting ? 8 : 0)) * zoom;
-      const height = 10 * scale * zoom;
-      desiredCamPos.addScaledVector(_vFwd, -dist).add(_vOffset.set(0, height, 0));
-      lookTarget.addScaledVector(_vFwd, 18 * scale);
-      this.camera.position.lerp(desiredCamPos, 1 - Math.exp(-7.2 * safeDt));
+      const dist = (26 * scale + speedPullback + transformPullback + (targetShip.isBoosting ? 7.5 : 0) + (isOverdrive ? 5 : 0)) * zoom;
+      const height = (10 * scale + (isTransforming ? 2.5 : 0)) * zoom;
+      desiredCamPos
+        .addScaledVector(_vFwd, -dist)
+        .addScaledVector(_vRight, driftShift)
+        .add(_vOffset.set(0, height, 0));
+      lookTarget.addScaledVector(_vFwd, 18 * scale + speedRatio * 10);
+      this.camera.position.lerp(desiredCamPos, 1 - Math.exp(-7.6 * safeDt));
     }
 
-    // Damped micro camera-shake on combat impacts & explosions
+    // Subtle damped camera shake on impacts & manoeuvre surges
     if (this.cameraShake > 0.005) {
       this.camera.position.x += (Math.random() - 0.5) * this.cameraShake;
       this.camera.position.y += (Math.random() - 0.5) * this.cameraShake;
@@ -2188,11 +2506,16 @@ export class JuggernautCombatDirector {
       this.cameraShake = 0;
     }
 
-    // Smooth dynamic FOV widening during afterburner boost
+    // Dynamic FOV widening for speed, boost, overdrive & manoeuvres
     if (typeof this.camera.fov === 'number' && typeof this.camera.updateProjectionMatrix === 'function') {
-      const targetFov = this.baseCameraFov + (targetShip.isBoosting ? 7.5 : 0);
+      const targetFov =
+        this.baseCameraFov +
+        speedRatio * 4.5 +
+        (targetShip.isBoosting ? 7.0 : 0) +
+        (isOverdrive ? 5.5 : 0) +
+        (activeManoeuvre === 'BOOST_DASH' || activeManoeuvre === 'BOOST_CHAIN' ? 4.0 : 0);
       if (Math.abs(this.camera.fov - targetFov) > 0.05) {
-        this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, 1 - Math.exp(-5.5 * safeDt));
+        this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, 1 - Math.exp(-5.8 * safeDt));
         this.camera.updateProjectionMatrix();
       }
     }
@@ -2216,40 +2539,74 @@ export class JuggernautCombatDirector {
   }
 
   public handleKeyDown(code: string) {
+    const wasDown = Boolean(this.keysDown[code]);
     this.keysDown[code] = true;
-    const b = loadJuggernautProfile().controls.bindings;
+    if (wasDown) return; // Prevent held-key repeat from spamming manoeuvres/toggles
+
+    const cfg = this.flightSettings;
+    const b = cfg.bindings;
+
+    if (code === b.pause || code === 'KeyP' || code === 'Escape') {
+      this.setPaused(!this.isPaused);
+      return;
+    }
+    if (this.isPaused) return;
+
     if (code === 'Digit1') this.triggerClassAbility(1);
     else if (code === 'Digit2') this.triggerClassAbility(2);
     else if (code === 'Digit3') this.triggerClassAbility(3);
     else if (code === 'Digit4') this.triggerClassAbility(4);
-    else if (code === 'Digit5') this.triggerClassAbility(5);
-    else if (code === 'Digit6') this.triggerClassAbility(6);
     else if (code === 'F1' || code === 'Numpad1') this.setPlayerReactorPreset('BALANCED');
     else if (code === 'F2' || code === 'Numpad2') this.setPlayerReactorPreset('WEAPONS');
     else if (code === 'F3' || code === 'Numpad3') this.setPlayerReactorPreset('SHIELDS');
     else if (code === 'F4' || code === 'Numpad4') this.setPlayerReactorPreset('ENGINES');
-    else if (code === 'KeyR') this.toggleTargetLock();
-    else if (code === 'Tab') this.cycleTarget();
-    else if (code === 'KeyC') this.cycleCameraMode();
-    else if (code === 'KeyV') this.triggerAutoLevel();
-    else if (code === 'KeyP' || code === 'Escape') this.setPaused(!this.isPaused);
-    else if (code === b.special) this.triggerPlayerAbility('special');
-    else if (code === b.signature) this.triggerPlayerAbility('signature');
+    else if (code === b.boost && !cfg.boostHoldMode) {
+      this.boostToggleOn = !this.boostToggleOn;
+    } else if (code === b.drift && !cfg.driftHoldMode) {
+      this.driftToggleOn = !this.driftToggleOn;
+      if (this.playerShip) this.playerShip.flight.isDrifting = this.driftToggleOn;
+    } else if (code === b.brake && !cfg.brakeHoldMode) {
+      this.brakeToggleOn = !this.brakeToggleOn;
+      if (this.playerShip) this.playerShip.flight.isBraking = this.brakeToggleOn;
+    } else if (code === b.cameraSwitch) this.cycleCameraMode();
+    else if (code === b.toggleLock) this.toggleTargetLock();
+    else if (code === b.cycleTarget) this.cycleTarget();
+    else if (code === b.autoLevel) this.triggerAutoLevel();
     else if (code === b.transform) this.triggerTransformation();
-    else if (code === b.barrelRollLeft) this.triggerBarrelRoll(-1);
-    else if (code === b.barrelRollRight) this.triggerBarrelRoll(1);
-    else if (code === b.evade) this.triggerEvade();
+    else if (code === b.barrelRoll) {
+      const dir: -1 | 1 = this.keysDown[b.strafeLeft] ? -1 : 1;
+      this.triggerManoeuvre(dir < 0 ? 'BARREL_ROLL_LEFT' : 'BARREL_ROLL_RIGHT');
+    } else if (code === b.evade) {
+      if (this.keysDown[b.verticalUp]) this.triggerManoeuvre('VERTICAL_DODGE_UP');
+      else if (this.keysDown[b.verticalDown]) this.triggerManoeuvre('VERTICAL_DODGE_DOWN');
+      else if (this.keysDown[b.strafeLeft]) this.triggerManoeuvre('EVASIVE_LEFT');
+      else if (this.keysDown[b.strafeRight]) this.triggerManoeuvre('EVASIVE_RIGHT');
+      else this.triggerEvade();
+    } else if (code === b.reverseTurn) this.triggerManoeuvre('REVERSE_TURN');
+    else if (code === b.vectorChange) this.triggerManoeuvre('VECTOR_CHANGE');
+    else if (code === b.emergencyManoeuvre) this.triggerManoeuvre('EMERGENCY_MANOEUVRE');
+    else if (code === b.overdrive) this.triggerBoostOverdrive();
     else if (code === b.countermeasure) this.triggerCountermeasure();
     else if (code === b.emergencyPower) this.triggerEmergencyPower();
+    else if (code === b.drift && cfg.driftHoldMode) {
+      this.triggerManoeuvre('COMBAT_DRIFT');
+    }
   }
 
   public handleKeyUp(code: string) {
     this.keysDown[code] = false;
   }
 
-  public handleMouseAim(deltaX: number, deltaY: number, sensitivity = 1.0) {
-    this.mouseYawRate = -deltaX * 0.0045 * sensitivity;
-    this.mousePitchRate = -deltaY * 0.0035 * sensitivity;
+  public handleMouseAim(deltaX: number, deltaY: number, sensitivity?: number) {
+    const sens = sensitivity ?? this.flightSettings.mouseSensitivity;
+    this.mouseYawRate = THREE.MathUtils.clamp(-deltaX * 0.011 * sens, -3.2, 3.2);
+    this.mousePitchRate = THREE.MathUtils.clamp(-deltaY * 0.009 * sens, -2.6, 2.6);
+    if (this.cameraMode === 'FREE') this.manualCameraOverrideTimer = 2.0;
+  }
+
+  public setRollTouchInput(dir: -1 | 0 | 1) {
+    this.rollLeftTouch = dir < 0;
+    this.rollRightTouch = dir > 0;
   }
 
   public setJoystickSteering(steerX: number, pitchY: number) {
@@ -2270,10 +2627,13 @@ export class JuggernautCombatDirector {
   }
 
   public setDriftState(drifting: boolean) {
+    this.driftToggleOn = drifting;
     if (this.playerShip) this.playerShip.flight.isDrifting = drifting;
+    if (this.playerFlightRuntime) this.playerFlightRuntime.drift.active = drifting;
   }
 
   public setBrakeState(braking: boolean) {
+    this.brakeToggleOn = braking;
     if (this.playerShip) this.playerShip.flight.isBraking = braking;
   }
 
@@ -2285,14 +2645,19 @@ export class JuggernautCombatDirector {
   public setRightStickLook(yaw: number, pitch: number) {
     this.rightStickYaw = Math.max(-1, Math.min(1, yaw));
     this.rightStickPitch = Math.max(-1, Math.min(1, pitch));
+    if (Math.abs(yaw) > 0.1 || Math.abs(pitch) > 0.1) {
+      this.manualCameraOverrideTimer = 1.2;
+    }
   }
 
   public setPaused(paused: boolean) {
     this.isPaused = paused;
+    if (paused) this.releaseAllInputs();
   }
 
   public setCameraMode(mode: CombatCameraMode) {
     this.cameraMode = mode;
+    this.manualCameraOverrideTimer = 2.0;
     if (mode === 'SPECTATOR') {
       if (this.spectatorMode === 'NONE') this.spectatorMode = 'FOLLOW_TITAN';
     } else {
@@ -2309,10 +2674,13 @@ export class JuggernautCombatDirector {
 
   public adjustCameraZoom(delta: number) {
     this.cameraZoom = Math.max(0.6, Math.min(1.8, Number((this.cameraZoom + delta).toFixed(2))));
+    this.manualCameraOverrideTimer = 1.5;
   }
 
   public setFlightAssistMode(mode: FlightAssistMode) {
     this.flightAssistMode = mode;
+    this.flightSettings.assist = { ...FLIGHT_ASSIST_PRESETS[mode] };
+    saveFlightSettings(this.flightSettings);
     this.addNotification(`FLIGHT ASSIST: ${mode}`, 'ABILITY', 'text-cyan-300');
   }
 
@@ -2320,6 +2688,12 @@ export class JuggernautCombatDirector {
     if (!this.playerShip) return;
     this.playerShip.rotation.x = 0;
     this.playerShip.rotation.z = 0;
+    if (this.playerFlightRuntime) {
+      this.playerFlightRuntime.manualRollOffset = 0;
+      this.playerFlightRuntime.bankAngle = 0;
+      this.playerFlightRuntime.angVelPitch = 0;
+      this.playerFlightRuntime.angVelRoll = 0;
+    }
     this.addNotification('ATTITUDE AUTO-LEVELED', 'ABILITY', 'text-emerald-300');
   }
 
@@ -2356,21 +2730,102 @@ export class JuggernautCombatDirector {
     this.addNotification('DEFENSIVE DRONES DEPLOYED', 'REPAIR', 'text-emerald-300');
   }
 
-  public triggerClassAbility(slotIndex: number): boolean {
+  /**
+   * Switches the player's active spaceship mid-session and reloads its exact 5-ability loadout,
+   * clearing stale cooldowns so the previous ship's abilities never linger.
+   */
+  public switchPlayerShip(shipDefId: string, overrideClassId?: SpaceshipClassId): void {
     const p = this.playerShip;
+    if (!p) return;
+    const loadout = getShipAbilityLoadout(shipDefId);
+    const nextClassId = overrideClassId || loadout.recommendedChassisId;
+    const nextClassDef = getShipClassDef(nextClassId);
+    const nextCatalogDef = loadout.shipId.startsWith('VR-') ? getShipDefinition(loadout.shipId) : null;
+    const nextTuning = nextCatalogDef ? deriveCatalogFlightTuning(nextCatalogDef) : null;
+    p.shipDefId = loadout.shipId;
+    p.classId = nextClassId;
+    p.name = `${loadout.shipName} (YOU)`;
+    p.maxSpeed = nextClassDef.flightProfile.maxSpeed * (nextTuning?.maxSpeedMult ?? 1);
+    p.turnSpeed = nextClassDef.flightProfile.yawRate * (nextTuning?.turnMult ?? 1);
+    p.acceleration = nextClassDef.flightProfile.acceleration * (nextTuning?.accelMult ?? 1);
+    this.classAbilityCooldowns = {};
+    this.classAbilityActives = {};
+    this.ultimateCharge = Math.min(this.ultimateCharge, 35);
+    this.ultimateActiveRemaining = 0;
+    this.shipAbilityCooldowns[p.id] = {};
+    this.shipAbilityActives[p.id] = {};
+    this.currentConfig.playerShipId = loadout.shipId;
+    this.currentConfig.playerClassId = nextClassId;
+    this.addNotification(`SHIP LOADED: ${loadout.shipName.toUpperCase()}`, 'ABILITY', 'text-cyan-300');
+  }
+
+  public triggerClassAbility(slotIndex: number): boolean {
+    if (!this.playerShip) return false;
+    return this.triggerShipFiveAbility(this.playerShip, slotIndex);
+  }
+
+  /**
+   * Unified authoritative 5-ability executor shared by BOTH Player AND AI spaceships.
+   * Slot 1..3 = Active 1..3 | Slot 4 = Ultimate | Passive runs automatically every tick.
+   */
+  public triggerShipFiveAbility(
+    p: CombatShipState,
+    slotIndex: number,
+    explicitTarget?: CombatShipState | null
+  ): boolean {
     if (!p || !p.isAlive || this.isMatchOver) return false;
-    const kit = getClassAbilityKit(p.classId);
-    const ab: ClassAbilityDefinition | undefined = kit.abilities.find((a) => a.slotIndex === slotIndex);
+    if (slotIndex < 1 || slotIndex > 4) return false;
+
+    const loadout = getShipAbilityLoadout(p.shipDefId);
+    const ab: GeneratedActiveAbility | GeneratedUltimateAbility =
+      slotIndex === 4 ? loadout.ultimate : loadout.actives[slotIndex - 1];
     if (!ab) return false;
 
-    if (ab.isUltimate) {
-      if (this.ultimateCharge < 100) {
-        this.addNotification(`ULTIMATE CHARGING (${Math.round(this.ultimateCharge)}%)`, 'WARNING', 'text-purple-300');
-        return false;
+    const isFFA = this.activeVariantId === 'TITAN_DOMINION';
+    const targetCandidate =
+      explicitTarget ||
+      (p.isPlayer ? this.ships.find((s) => s.id === this.manualTargetId && s.isAlive && (isFFA || s.faction !== p.faction)) : null) ||
+      this.ships
+        .filter((s) => s.isAlive && s.id !== p.id && (isFFA || s.faction !== p.faction))
+        .sort((a, b) => a.position.distanceTo(p.position) - b.position.distanceTo(p.position))[0] ||
+      null;
+    const targetDistance = targetCandidate ? targetCandidate.position.distanceTo(p.position) : undefined;
+
+    const cds = p.isPlayer ? this.classAbilityCooldowns : (this.shipAbilityCooldowns[p.id] ??= {});
+    const acts = p.isPlayer ? this.classAbilityActives : (this.shipAbilityActives[p.id] ??= {});
+    const ultCharge = p.isPlayer ? this.ultimateCharge : (this.shipUltimateCharge[p.id] ?? 0);
+
+    const validation = validateFiveAbilityActivation(ab, {
+      shipAlive: p.isAlive,
+      matchOver: this.isMatchOver,
+      isTransforming: Boolean(p.transformation.isTransforming),
+      currentCooldown: cds[ab.id] ?? 0,
+      activeRemaining: acts[ab.id] ?? 0,
+      energy: p.reactor.energy,
+      overheated: p.reactor.overheated,
+      ultimateCharge: ultCharge,
+      infiniteEnergy: p.isPlayer && this.infiniteEnergyTraining,
+      hasValidTarget: Boolean(targetCandidate),
+      targetDistance,
+    });
+
+    if (!validation.canActivate) {
+      if (p.isPlayer && validation.reason) {
+        this.addNotification(validation.reason.toUpperCase(), 'WARNING', 'text-amber-300');
       }
-      this.ultimateCharge = 0;
-      this.ultimateActiveRemaining = ab.durationSeconds ?? 12;
-      this.classAbilityActives[ab.id] = this.ultimateActiveRemaining;
+      return false;
+    }
+
+    const classDef = getShipClassDef(p.classId);
+
+    if ('isUltimate' in ab && ab.isUltimate) {
+      if (p.isPlayer) {
+        this.ultimateCharge = 0;
+        this.ultimateActiveRemaining = ab.durationSeconds;
+      } else {
+        this.shipUltimateCharge[p.id] = 0;
+      }
+      acts[ab.id] = ab.durationSeconds;
       p.shields.front = p.shields.maxPerArc;
       p.shields.rear = p.shields.maxPerArc;
       p.shields.left = p.shields.maxPerArc;
@@ -2380,38 +2835,41 @@ export class JuggernautCombatDirector {
       p.reactor.heat = 0;
       p.reactor.overheated = false;
       p.flight.boostCharge = p.flight.boostMax;
-      if (getShipClassDef(p.classId).transformationStages.length > 1) {
-        const apexIdx = getShipClassDef(p.classId).transformationStages.length - 1;
-        this.triggerTransformation(apexIdx);
+      if (classDef.transformationStages.length > 1) {
+        const apexIdx = classDef.transformationStages.length - 1;
+        if (p.isPlayer) this.triggerTransformation(apexIdx);
+        else tryAdvanceTransformation(p.transformation, classDef, p.reactor);
       }
-      juggernautAudio.playTransform('SHIFT_APEX');
-      this.addNotification(`${ab.name}!`, 'TRANSFORM', 'text-amber-300');
+      if (p.isPlayer) {
+        juggernautAudio.playTransform('SHIFT_APEX');
+        this.addNotification(`${ab.name}!`, 'TRANSFORM', 'text-amber-300');
+      }
       return true;
     }
 
-    const cd = this.classAbilityCooldowns[ab.id] ?? 0;
-    if (cd > 0) return false;
-    const energyCost = this.infiniteEnergyTraining ? 0 : ab.energyCost;
-    if (p.reactor.energy < energyCost) {
-      this.addNotification('LOW REACTOR ENERGY', 'WARNING', 'text-amber-300');
-      return false;
-    }
-
+    const energyCost = p.isPlayer && this.infiniteEnergyTraining ? 0 : ab.energyCost;
     p.reactor.energy = Math.max(0, p.reactor.energy - energyCost);
-    if (!this.infiniteEnergyTraining && ab.heatCost > 0) {
+    if (!(p.isPlayer && this.infiniteEnergyTraining) && ab.heatCost > 0) {
       addReactorHeat(p.reactor, ab.heatCost);
     }
-    this.classAbilityCooldowns[ab.id] = ab.cooldownSeconds;
-    if (ab.durationSeconds) this.classAbilityActives[ab.id] = ab.durationSeconds;
+    if ('cooldownSeconds' in ab) {
+      cds[ab.id] = ab.cooldownSeconds;
+    }
+    if (ab.durationSeconds) acts[ab.id] = ab.durationSeconds;
 
-    const classDef = getShipClassDef(p.classId);
-    const isFFA = this.activeVariantId === 'TITAN_DOMINION';
+    const effRange = ab.range ?? 290;
+    const effStrength = ab.effectStrength ?? 1;
 
     switch (ab.effectType) {
       case 'DASH':
-        p.velocity.addScaledVector(p.forward, 460);
+        p.velocity.addScaledVector(p.forward, Math.max(360, effStrength));
         p.flight.evadeTimer = 0.55;
-        p.spawnInvulnTimer = Math.max(p.spawnInvulnTimer, 0.3);
+        p.spawnInvulnTimer = Math.max(p.spawnInvulnTimer, 0.28);
+        for (const pr of this.projectiles) if (pr.targetId === p.id) pr.targetId = undefined;
+        break;
+      case 'QUANTUM_SHIFT':
+        p.position.addScaledVector(p.forward, Math.min(200, effRange));
+        p.flight.evadeTimer = 0.45;
         for (const pr of this.projectiles) if (pr.targetId === p.id) pr.targetId = undefined;
         break;
       case 'BARRIER':
@@ -2421,31 +2879,50 @@ export class JuggernautCombatDirector {
         p.shields.left = Math.min(p.shields.maxPerArc, p.shields.left + p.shields.maxPerArc * 0.45);
         p.shields.right = Math.min(p.shields.maxPerArc, p.shields.right + p.shields.maxPerArc * 0.45);
         break;
+      case 'REACTIVE_ARMOUR':
+        p.shields.barrierActiveRemaining = Math.max(p.shields.barrierActiveRemaining, ab.durationSeconds ?? 6);
+        p.components.armor = Math.min(p.components.maxArmor, p.components.armor + p.components.maxArmor * 0.16);
+        break;
       case 'PRECISION_LOCK':
-        this.precisionLockRemaining = ab.durationSeconds ?? 7;
+        if (p.isPlayer) {
+          this.precisionLockRemaining = ab.durationSeconds ?? 7;
+          this.targetLockEnabled = true;
+        }
         p.reactor.heat = Math.max(0, p.reactor.heat - 35);
         p.reactor.overheated = false;
-        this.targetLockEnabled = true;
         break;
       case 'PLASMA_NOVA':
-      case 'GRAV_PULL': {
-        const radius = 290;
+      case 'GRAV_PULL':
+      case 'GRAVITY_ANCHOR':
+      case 'SINGULARITY_FIELD':
+      case 'BREACH_PULSE':
+      case 'COUNTER_EVOLUTION': {
+        const pull =
+          ab.effectType === 'GRAV_PULL' ||
+          ab.effectType === 'GRAVITY_ANCHOR' ||
+          ab.effectType === 'SINGULARITY_FIELD';
+        const dmg = Math.max(36, Math.min(115, effStrength));
         for (const tgt of this.ships) {
           if (!tgt.isAlive || tgt.id === p.id) continue;
           if (!isFFA && tgt.faction === p.faction) continue;
-          const dist = tgt.position.distanceTo(p.position);
-          if (dist <= radius) {
-            this.inflictDamage(p, tgt, ab.effectType === 'GRAV_PULL' ? 58 : 78, p.position, false);
-            const push = _vTemp.subVectors(tgt.position, p.position).normalize().multiplyScalar(ab.effectType === 'GRAV_PULL' ? -180 : 260);
+          if (tgt.position.distanceTo(p.position) <= effRange) {
+            if (ab.effectType === 'BREACH_PULSE') {
+              tgt.shields.front *= 0.65;
+              tgt.shields.rear *= 0.65;
+              tgt.components.armor = Math.max(0, tgt.components.armor - tgt.components.maxArmor * 0.15);
+            }
+            this.inflictDamage(p, tgt, dmg, p.position, false);
+            const push = _vTemp.subVectors(tgt.position, p.position).normalize().multiplyScalar(pull ? -190 : 240);
             tgt.velocity.add(push);
           }
         }
-        juggernautAudio.playWeapon('PULSE');
+        if (p.isPlayer) juggernautAudio.playWeapon('PULSE');
         break;
       }
       case 'SHADOW_DECOYS':
-        this.triggerCountermeasure();
+        if (p.isPlayer) this.triggerCountermeasure();
         p.flight.cloakRemaining = Math.max(p.flight.cloakRemaining, 2.2);
+        for (const pr of this.projectiles) if (pr.targetId === p.id) pr.targetId = undefined;
         break;
       case 'REPAIR_PULSE':
         p.components.hull = Math.min(p.components.maxHull, p.components.hull + p.components.maxHull * 0.24);
@@ -2453,17 +2930,17 @@ export class JuggernautCombatDirector {
         p.components.engines = Math.min(100, p.components.engines + 35);
         p.components.weapons = Math.min(100, p.components.weapons + 35);
         p.components.targeting = Math.min(100, p.components.targeting + 35);
-        juggernautAudio.playRepairPulse();
+        if (p.isPlayer) juggernautAudio.playRepairPulse();
         break;
       case 'DEPLOY_DRONES':
         p.shields.dronesActiveRemaining = ab.durationSeconds ?? 9;
-        juggernautAudio.playRepairPulse();
+        if (p.isPlayer) juggernautAudio.playRepairPulse();
         break;
       case 'EMP_PULSE':
         for (const tgt of this.ships) {
           if (!tgt.isAlive || tgt.id === p.id) continue;
           if (!isFFA && tgt.faction === p.faction) continue;
-          if (tgt.position.distanceTo(p.position) <= 320) {
+          if (tgt.position.distanceTo(p.position) <= effRange) {
             tgt.shields.front *= 0.45;
             tgt.shields.rear *= 0.45;
             tgt.shields.left *= 0.45;
@@ -2471,31 +2948,61 @@ export class JuggernautCombatDirector {
             this.inflictDamage(p, tgt, 35, p.position, false);
           }
         }
+        if (p.isPlayer) juggernautAudio.playWeapon('PULSE');
+        break;
+      case 'ENERGY_SIPHON':
+        if (targetCandidate) {
+          const drained = Math.min(targetCandidate.shields.front + targetCandidate.shields.rear, Math.max(20, effStrength));
+          targetCandidate.shields.front *= 0.72;
+          targetCandidate.shields.rear *= 0.72;
+          p.reactor.energy = Math.min(p.reactor.maxEnergy, p.reactor.energy + drained * 0.85);
+          this.inflictDamage(p, targetCandidate, drained * 0.75, p.position, false);
+        }
         break;
       case 'CLOAK':
         p.flight.cloakRemaining = ab.durationSeconds ?? 6;
         for (const pr of this.projectiles) if (pr.targetId === p.id) pr.targetId = undefined;
         break;
+      case 'SILENT_APPROACH':
+        p.reactor.heat = Math.max(0, p.reactor.heat - 32);
+        p.flight.cloakRemaining = Math.max(p.flight.cloakRemaining, 2.5);
+        p.flight.boostCharge = Math.min(p.flight.boostMax, p.flight.boostCharge + 24);
+        break;
       case 'OVERCHARGE_WEAPONS':
-        this.overchargeWeaponsRemaining = ab.durationSeconds ?? 6;
+      case 'TEMPORAL_ACCELERATION':
+        if (p.isPlayer) this.overchargeWeaponsRemaining = Math.max(this.overchargeWeaponsRemaining, ab.durationSeconds ?? 6);
         p.flight.boostCharge = p.flight.boostMax;
         break;
       case 'MISSILE_SALVO':
       case 'SIEGE_BARRAGE':
-        this.fireWeaponSlot(p, 'SECONDARY');
+        this.fireWeaponSlot(p, 'SECONDARY', targetCandidate);
         break;
       case 'RAIL_SNIPE':
-        this.spawnBeamWeapon(p, this.ships.find((s) => s.id === this.manualTargetId && s.isAlive) || null, classDef.coreStats.lockRange * 1.15, 118, true);
+        this.spawnBeamWeapon(p, targetCandidate, Math.max(classDef.coreStats.lockRange * 1.15, effRange), Math.max(92, Math.min(165, effStrength)), true);
         break;
       case 'REACTOR_SURGE':
-        p.reactor.energy = Math.min(p.reactor.maxEnergy, p.reactor.energy + p.reactor.maxEnergy * 0.65);
+        p.reactor.energy = Math.min(p.reactor.maxEnergy, p.reactor.energy + p.reactor.maxEnergy * 0.62);
         p.reactor.heat = 0;
         p.reactor.overheated = false;
+        break;
+      case 'POWER_REDISTRIBUTION': {
+        const order: ReactorPreset[] = ['BALANCED', 'WEAPONS', 'SHIELDS', 'ENGINES'];
+        const nextPreset = order[(order.indexOf(p.reactor.preset) + 1) % order.length];
+        setReactorPreset(p.reactor, nextPreset);
+        if (p.isPlayer) this.addNotification(`REACTOR: ${nextPreset}`, 'ABILITY', 'text-cyan-300');
+        break;
+      }
+      case 'COMBAT_RECALIBRATION':
+        p.reactor.heat = 0;
+        p.reactor.overheated = false;
+        p.shields.front = Math.min(p.shields.maxPerArc, p.shields.front + p.shields.maxPerArc * 0.28);
+        p.shields.rear = Math.min(p.shields.maxPerArc, p.shields.rear + p.shields.maxPerArc * 0.28);
+        p.flight.boostCharge = p.flight.boostMax;
         break;
       case 'FLEET_SHIELD':
         for (const ally of this.ships) {
           if (!ally.isAlive || ally.faction !== p.faction) continue;
-          if (ally.position.distanceTo(p.position) <= 380) {
+          if (ally.position.distanceTo(p.position) <= effRange) {
             ally.shields.front = Math.min(ally.shields.maxPerArc, ally.shields.front + ally.shields.maxPerArc * 0.55);
             ally.shields.rear = Math.min(ally.shields.maxPerArc, ally.shields.rear + ally.shields.maxPerArc * 0.55);
             ally.shields.left = Math.min(ally.shields.maxPerArc, ally.shields.left + ally.shields.maxPerArc * 0.55);
@@ -2503,20 +3010,102 @@ export class JuggernautCombatDirector {
           }
         }
         break;
-      case 'OMNI_SYNC':
-        p.reactor.heat = 0;
-        p.reactor.overheated = false;
-        p.shields.barrierActiveRemaining = 4.5;
-        p.components.hull = Math.min(p.components.maxHull, p.components.hull + p.components.maxHull * 0.14);
-        this.overchargeWeaponsRemaining = 5;
+      case 'ARMOR_BREAKER':
+      case 'PREDATOR_MARK':
+        if (targetCandidate) {
+          targetCandidate.components.armor = Math.max(
+            0,
+            targetCandidate.components.armor - targetCandidate.components.maxArmor * (ab.effectType === 'ARMOR_BREAKER' ? 0.28 : 0.14)
+          );
+          this.inflictDamage(p, targetCandidate, ab.effectType === 'ARMOR_BREAKER' ? 48 : 30, p.position, false);
+          if (p.isPlayer) this.addNotification(`${ab.name.toUpperCase()}: ${targetCandidate.name}`, 'ABILITY', 'text-red-300');
+        }
+        if (p.isPlayer) juggernautAudio.playWeapon('PULSE');
         break;
-      case 'PHASE_SHIFT':
-        p.shields.emergencyProtectionRemaining = ab.durationSeconds ?? 3.5;
+      case 'FORTRESS_MODE':
+        p.shields.barrierActiveRemaining = Math.max(p.shields.barrierActiveRemaining, ab.durationSeconds ?? 6.5);
+        p.velocity.multiplyScalar(0.35);
+        p.shields.front = Math.min(p.shields.maxPerArc, p.shields.front + p.shields.maxPerArc * 0.35);
+        p.shields.rear = Math.min(p.shields.maxPerArc, p.shields.rear + p.shields.maxPerArc * 0.35);
+        p.components.armor = Math.min(p.components.maxArmor, p.components.armor + p.components.maxArmor * 0.12);
+        break;
+      case 'SHIELD_REFLECT':
+        p.shields.barrierActiveRemaining = Math.max(p.shields.barrierActiveRemaining, ab.durationSeconds ?? 5);
+        for (const tgt of this.ships) {
+          if (!tgt.isAlive || tgt.id === p.id || (!isFFA && tgt.faction === p.faction)) continue;
+          if (tgt.position.distanceTo(p.position) <= effRange) {
+            const push = _vTemp.subVectors(tgt.position, p.position).normalize().multiplyScalar(220);
+            tgt.velocity.add(push);
+            this.inflictDamage(p, tgt, 36, p.position, false);
+          }
+        }
+        if (p.isPlayer) juggernautAudio.playWeapon('PULSE');
+        break;
+      case 'VELOCITY_OVERDRIVE':
+        if (p.isPlayer) {
+          this.overchargeWeaponsRemaining = Math.max(this.overchargeWeaponsRemaining, ab.durationSeconds ?? 6);
+          this.triggerBoostOverdrive();
+        }
         p.flight.boostCharge = p.flight.boostMax;
+        break;
+      case 'VECTOR_BREAK':
+        if (p.isPlayer) this.triggerManoeuvre('VECTOR_CHANGE');
+        else p.velocity.copy(p.forward).multiplyScalar(p.velocity.length());
+        break;
+      case 'HYPERDRIVE_CHAIN':
+        if (p.isPlayer && this.playerFlightRuntime) {
+          this.playerFlightRuntime.boost.chainCount = Math.min(
+            classDef.flightProfile.maxBoostChain,
+            Math.max(1, this.playerFlightRuntime.boost.chainCount + 1)
+          );
+          this.playerFlightRuntime.boost.chainTimer = classDef.flightProfile.boostChainWindowSec + 2.5;
+          this.playerFlightRuntime.boost.charge = this.playerFlightRuntime.boost.maxCharge;
+          this.triggerManoeuvre('BOOST_CHAIN');
+        }
+        p.flight.boostCharge = p.flight.boostMax;
+        break;
+      case 'SENSOR_SCAN':
+        if (p.isPlayer) {
+          this.precisionLockRemaining = Math.max(this.precisionLockRemaining, ab.durationSeconds ?? 6);
+          this.targetLockEnabled = true;
+          if (targetCandidate && !this.manualTargetId) this.manualTargetId = targetCandidate.id;
+        }
+        break;
+      case 'TARGET_ANALYSIS':
+        if (p.isPlayer) this.precisionLockRemaining = Math.max(this.precisionLockRemaining, ab.durationSeconds ?? 6);
+        if (targetCandidate) {
+          targetCandidate.shields.front *= 0.72;
+          targetCandidate.shields.rear *= 0.72;
+          targetCandidate.shields.left *= 0.72;
+          targetCandidate.shields.right *= 0.72;
+        }
+        break;
+      case 'SQUADRON_COMMAND':
+        for (const ally of this.ships) {
+          if (!ally.isAlive || ally.faction !== p.faction) continue;
+          if (ally.position.distanceTo(p.position) <= effRange) {
+            ally.shields.front = Math.min(ally.shields.maxPerArc, ally.shields.front + ally.shields.maxPerArc * 0.28);
+            ally.shields.rear = Math.min(ally.shields.maxPerArc, ally.shields.rear + ally.shields.maxPerArc * 0.28);
+            ally.reactor.energy = Math.min(ally.reactor.maxEnergy, ally.reactor.energy + 25);
+            ally.components.hull = Math.min(ally.components.maxHull, ally.components.hull + ally.components.maxHull * 0.1);
+          }
+        }
+        break;
+      default:
         break;
     }
 
-    this.addNotification(`${ab.name.toUpperCase()}`, 'ABILITY', ab.accentColor === 'purple' ? 'text-purple-300' : ab.accentColor === 'emerald' ? 'text-emerald-300' : 'text-cyan-300');
+    if (p.isPlayer) {
+      this.addNotification(
+        `${ab.name.toUpperCase()}`,
+        'ABILITY',
+        ab.accentColor === 'purple'
+          ? 'text-purple-300'
+          : ab.accentColor === 'emerald'
+          ? 'text-emerald-300'
+          : 'text-cyan-300'
+      );
+    }
     return true;
   }
 
@@ -2524,7 +3113,7 @@ export class JuggernautCombatDirector {
     if (!this.playerShip || !this.playerShip.isAlive || this.isMatchOver) return;
     if (abilityId.startsWith('slot_')) {
       const slot = Number(abilityId.replace('slot_', ''));
-      if (slot >= 1 && slot <= 6) {
+      if (slot >= 1 && slot <= 4) {
         this.triggerClassAbility(slot);
         return;
       }
@@ -2559,26 +3148,102 @@ export class JuggernautCombatDirector {
     }
   }
 
+  public triggerManoeuvre(id: FlightManoeuvreId): boolean {
+    const p = this.playerShip;
+    if (!p || !p.isAlive || this.isMatchOver || this.isPaused) return false;
+    const classDef = getShipClassDef(p.classId);
+    if (!this.playerFlightRuntime) {
+      this.playerFlightRuntime = createInitialFlightPhysicsRuntime(classDef);
+    }
+    const stageCfg =
+      classDef.transformationStages[p.transformation.currentStage] ?? classDef.transformationStages[0];
+    const params = computeEffectiveFlightParams(
+      classDef,
+      stageCfg,
+      p.reactor,
+      p.components,
+      this.flightSettings.arcadeRealisticBalance,
+      { ultimateActive: this.ultimateActiveRemaining > 0 }
+    );
+    _vFwd.set(0, 0, -1).applyEuler(p.rotation).normalize();
+    _vRight.set(1, 0, 0).applyEuler(p.rotation).normalize();
+    _vUpBasis.set(0, 1, 0).applyEuler(p.rotation).normalize();
+    _basisScratch.fx = _vFwd.x; _basisScratch.fy = _vFwd.y; _basisScratch.fz = _vFwd.z;
+    _basisScratch.rx = _vRight.x; _basisScratch.ry = _vRight.y; _basisScratch.rz = _vRight.z;
+    _basisScratch.ux = _vUpBasis.x; _basisScratch.uy = _vUpBasis.y; _basisScratch.uz = _vUpBasis.z;
+
+    const res = tryTriggerManoeuvre(
+      id,
+      this.playerFlightRuntime,
+      classDef,
+      p.reactor,
+      p.transformation,
+      params,
+      p.velocity,
+      _basisScratch,
+      this.infiniteEnergyTraining
+    );
+    if (!res.triggered) {
+      if (res.reason === 'TRANSITION_LOCK') {
+        this.addNotification('MANOEUVRE LOCKED DURING TRANSFORM', 'WARNING', 'text-amber-300');
+      } else if (res.reason === 'OVERHEATED') {
+        this.addNotification('BOOSTER OVERHEATED', 'WARNING', 'text-red-300');
+      }
+      return false;
+    }
+    if (res.clearLocks) {
+      for (const pr of this.projectiles) {
+        if (pr.targetId === p.id) pr.targetId = undefined;
+      }
+    }
+    if (res.def) {
+      juggernautAudio.playManoeuvre(res.def.audioCue);
+      this.spawnSparks(p.position, 8, 0x38bdf8, 120, 1.3, 0.32);
+      this.addNotification(res.def.label.toUpperCase(), 'ABILITY', 'text-cyan-300');
+      triggerGamepadVibration(110, 0.25, 0.35, this.flightSettings.gamepad.vibrationEnabled);
+    }
+    return true;
+  }
+
+  public triggerBoostOverdrive(): boolean {
+    const p = this.playerShip;
+    if (!p || !p.isAlive || this.isMatchOver || this.isPaused) return false;
+    const classDef = getShipClassDef(p.classId);
+    if (!this.playerFlightRuntime) {
+      this.playerFlightRuntime = createInitialFlightPhysicsRuntime(classDef);
+    }
+    const stageCfg =
+      classDef.transformationStages[p.transformation.currentStage] ?? classDef.transformationStages[0];
+    const params = computeEffectiveFlightParams(
+      classDef,
+      stageCfg,
+      p.reactor,
+      p.components,
+      this.flightSettings.arcadeRealisticBalance,
+      { ultimateActive: this.ultimateActiveRemaining > 0 }
+    );
+    const ok = tryActivateBoostOverdrive(
+      this.playerFlightRuntime,
+      p.reactor,
+      params,
+      p.transformation,
+      this.infiniteEnergyTraining
+    );
+    if (ok) {
+      juggernautAudio.playBoostOverdrive();
+      this.spawnShockwave(p.position, 0x00e5ff, 12, 0.45);
+      this.addNotification('BOOST OVERDRIVE ENGAGED', 'ABILITY', 'text-amber-300');
+      triggerGamepadVibration(180, 0.35, 0.55, this.flightSettings.gamepad.vibrationEnabled);
+    }
+    return ok;
+  }
+
   public triggerBarrelRoll(dir: -1 | 1 = 1) {
-    if (!this.playerShip || !this.playerShip.isAlive) return;
-    const fp = getShipClassDef(this.playerShip.classId).flightProfile;
-    if (this.playerShip.flight.barrelRollCooldown > 0) return;
-    this.playerShip.flight.barrelRollTimer = 0.55;
-    this.playerShip.flight.barrelRollDirection = dir;
-    this.playerShip.flight.barrelRollCooldown = fp.barrelRollCooldown;
-    _vRight.set(1, 0, 0).applyEuler(this.playerShip.rotation);
-    this.playerShip.velocity.addScaledVector(_vRight, dir * 240);
+    this.triggerManoeuvre(dir < 0 ? 'BARREL_ROLL_LEFT' : 'BARREL_ROLL_RIGHT');
   }
 
   public triggerEvade() {
-    if (!this.playerShip || !this.playerShip.isAlive) return;
-    const fp = getShipClassDef(this.playerShip.classId).flightProfile;
-    if (this.playerShip.flight.evadeCooldown > 0) return;
-    this.playerShip.flight.evadeTimer = 0.45;
-    this.playerShip.flight.evadeCooldown = fp.evadeCooldown;
-    _vRight.set(1, 0, 0).applyEuler(this.playerShip.rotation);
-    this.playerShip.velocity.addScaledVector(_vRight, 310 * (Math.random() < 0.5 ? -1 : 1));
-    this.playerShip.spawnInvulnTimer = Math.max(this.playerShip.spawnInvulnTimer, 0.35);
+    this.triggerManoeuvre(Math.random() < 0.5 ? 'EVASIVE_LEFT' : 'EVASIVE_RIGHT');
   }
 
   public triggerCountermeasure() {
@@ -2850,36 +3515,78 @@ export class JuggernautCombatDirector {
       playerDamageFlash: this.damageFlashTimer > 0,
       lifeTelemetry: lifeSystem.getTelemetry(),
       classAbilities: (() => {
-        const kit = getClassAbilityKit(p?.classId);
-        return kit.abilities.map((ab): ClassAbilitySlotState => {
-          const cd = this.classAbilityCooldowns[ab.id] ?? 0;
+        const loadout = getShipAbilityLoadout(p?.shipDefId);
+        const allActionable: Array<GeneratedActiveAbility | GeneratedUltimateAbility> = [
+          ...loadout.actives,
+          loadout.ultimate,
+        ];
+        const isFFA = this.activeVariantId === 'TITAN_DOMINION';
+        const tgt = p
+          ? this.ships.find((s) => s.id === this.manualTargetId && s.isAlive && (isFFA || s.faction !== p.faction)) ||
+            this.ships
+              .filter((s) => s.isAlive && s.id !== p.id && (isFFA || s.faction !== p.faction))
+              .sort((a, b) => a.position.distanceTo(p.position) - b.position.distanceTo(p.position))[0]
+          : null;
+        const tgtDist = p && tgt ? tgt.position.distanceTo(p.position) : undefined;
+        return allActionable.map((ab): ClassAbilitySlotState => {
+          const isUlt = 'isUltimate' in ab && ab.isUltimate;
+          const cd = isUlt ? 0 : this.classAbilityCooldowns[ab.id] ?? 0;
           const activeRemaining = this.classAbilityActives[ab.id] ?? 0;
-          const ready = ab.isUltimate
-            ? this.ultimateCharge >= 100
-            : cd <= 0 && (p?.reactor.energy ?? 0) >= ab.energyCost;
+          const val = validateFiveAbilityActivation(ab, {
+            shipAlive: Boolean(p?.isAlive),
+            matchOver: this.isMatchOver,
+            isTransforming: Boolean(p?.transformation.isTransforming),
+            currentCooldown: cd,
+            activeRemaining,
+            energy: p?.reactor.energy ?? 0,
+            overheated: Boolean(p?.reactor.overheated),
+            ultimateCharge: this.ultimateCharge,
+            infiniteEnergy: this.infiniteEnergyTraining,
+            hasValidTarget: Boolean(tgt),
+            targetDistance: tgtDist,
+          });
           return {
             slotIndex: ab.slotIndex,
             id: ab.id,
             name: ab.name,
             shortName: ab.shortName,
             description: ab.description,
-            cooldownSeconds: ab.cooldownSeconds,
+            cooldownSeconds: 'cooldownSeconds' in ab ? ab.cooldownSeconds : 0,
             currentCooldown: Number(cd.toFixed(1)),
             energyCost: ab.energyCost,
             heatCost: ab.heatCost,
             activeRemaining: Number(activeRemaining.toFixed(1)),
-            isUltimate: Boolean(ab.isUltimate),
-            ready,
+            isUltimate: Boolean(isUlt),
+            ready: val.canActivate,
             iconKey: ab.iconKey,
             accentColor: ab.accentColor,
             keyLabel: ab.defaultKeyLabel,
             gamepadLabel: ab.gamepadLabel,
+            activationType: ab.activationType,
+            targetType: ab.targetType,
+            status: val.status,
+            statusReason: val.reason,
+            range: ab.range,
+            requiresTarget: 'requiresTarget' in ab ? Boolean(ab.requiresTarget) : false,
+            targetValid: Boolean(tgt),
           };
         });
       })(),
+      playerShipDefId: p?.shipDefId,
+      playerShipName: p ? getShipAbilityLoadout(p.shipDefId).shipName : undefined,
+      playerShipClassLabel: p ? getShipAbilityLoadout(p.shipDefId).shipClassLabel : undefined,
+      shipHasEmp: p ? getShipAbilityLoadout(p.shipDefId).hasEmp : false,
+      shipHasShieldAbility: p ? getShipAbilityLoadout(p.shipDefId).hasShieldAbility : false,
       passiveAbility: (() => {
-        const kit = getClassAbilityKit(p?.classId);
-        return { name: kit.passive.name, description: kit.passive.description, active: Boolean(p?.isAlive) };
+        const loadout = getShipAbilityLoadout(p?.shipDefId);
+        return {
+          id: loadout.passive.id,
+          name: loadout.passive.name,
+          description: loadout.passive.description,
+          triggerCondition: loadout.passive.triggerCondition,
+          iconKey: loadout.passive.iconKey,
+          active: Boolean(p?.isAlive),
+        };
       })(),
       ultimateCharge: Math.round(this.ultimateCharge),
       ultimateActiveRemaining: Number(this.ultimateActiveRemaining.toFixed(1)),
@@ -2945,6 +3652,30 @@ export class JuggernautCombatDirector {
       transformMaxStage: Math.max(0, classDef.transformationStages.length - 1),
       precisionLockActive: this.precisionLockRemaining > 0,
       overchargeWeaponsActive: this.overchargeWeaponsRemaining > 0,
+      playerMaxSpeedKmh: Math.round(this.lastActiveMaxSpeed * 1.6),
+      boostHeatPct: Math.round(this.playerFlightRuntime?.boost.heat ?? 0),
+      boostOverheated: Boolean(this.playerFlightRuntime?.boost.overheated),
+      boostMode: this.playerFlightRuntime?.boost.mode ?? 'IDLE',
+      overdriveActive: Boolean(this.playerFlightRuntime?.boost.overdriveActive),
+      overdriveRemaining: Number((this.playerFlightRuntime?.boost.overdriveRemaining ?? 0).toFixed(1)),
+      overdriveCooldown: Number((this.playerFlightRuntime?.boost.overdriveCooldown ?? 0).toFixed(1)),
+      driftSlipAngleDeg: this.playerFlightRuntime?.drift.slipAngleDeg ?? 0,
+      driftBoostAssisted: Boolean(this.playerFlightRuntime?.drift.boostAssisted),
+      activeManoeuvre: this.playerFlightRuntime?.manoeuvre.activeId ?? null,
+      activeManoeuvreLabel: this.playerFlightRuntime?.manoeuvre.activeId
+        ? MANOEUVRE_DEFINITIONS[this.playerFlightRuntime.manoeuvre.activeId].shortLabel
+        : null,
+      manoeuvreCooldowns: this.playerFlightRuntime
+        ? Object.fromEntries(
+            Object.entries(this.playerFlightRuntime.manoeuvre.cooldowns).map(([k, v]) => [k, Number((v ?? 0).toFixed(1))])
+          )
+        : {},
+      arcadeRealisticBalance: this.flightSettings.arcadeRealisticBalance,
+      forwardInput: Number((this.playerFlightRuntime?.throttle ?? 0).toFixed(2)),
+      assistStabilizing: Boolean(this.playerFlightRuntime?.assistStabilizing),
+      assistAutoLeveling: Boolean(this.playerFlightRuntime?.assistAutoLeveling),
+      assistAutoBraking: Boolean(this.playerFlightRuntime?.assistAutoBraking),
+      isTransforming: Boolean(p?.transformation.isTransforming),
       isMatchOver: this.isMatchOver,
       finalStats: this.finalStats,
     };
@@ -2999,19 +3730,27 @@ export class JuggernautCombatDirector {
     this.beams = [];
     this.notifications = [];
     this.playerShip = null;
-    this.keysDown = {};
-    this.isTouchFiring = false;
-    this.isTouchBoosting = false;
-    this.isSecondaryHeld = false;
-    this.joystickSteerX = 0;
-    this.joystickPitchY = 0;
-    this.strafeInputX = 0;
-    this.verticalInputY = 0;
-    this.rightStickYaw = 0;
-    this.rightStickPitch = 0;
+    this.playerFlightRuntime = null;
+    this.releaseAllInputs();
+    resetGamepadState();
+    if (this.disposeGamepadListeners) {
+      this.disposeGamepadListeners();
+      this.disposeGamepadListeners = null;
+    }
+    if (typeof window !== 'undefined' && this.windowBlurHandler) {
+      window.removeEventListener('blur', this.windowBlurHandler);
+      this.windowBlurHandler = null;
+    }
+    if (typeof document !== 'undefined' && this.visibilityHandler) {
+      document.removeEventListener('visibilitychange', this.visibilityHandler);
+      this.visibilityHandler = null;
+    }
     this.manualTargetId = null;
     this.classAbilityCooldowns = {};
     this.classAbilityActives = {};
+    this.shipAbilityCooldowns = {};
+    this.shipAbilityActives = {};
+    this.shipUltimateCharge = {};
     this.ultimateActiveRemaining = 0;
     this.precisionLockRemaining = 0;
     this.overchargeWeaponsRemaining = 0;

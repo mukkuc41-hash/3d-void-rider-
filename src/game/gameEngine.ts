@@ -118,6 +118,7 @@ import { spatialAudio } from './spatialAudio';
 import { juggernautMode } from './juggernautMode';
 import { juggernautCombatManager } from './juggernaut/juggernautCombatManager';
 import { JuggernautMatchConfig, JuggernautCombatTelemetry } from './juggernaut/juggernautTypes';
+import type { FlightManoeuvreId, FlightSettingsProfile } from './juggernaut/juggernautFlightConfig';
 import { convoyDirector } from './convoy/convoyDirector';
 import { ConvoyTelemetry } from './convoy/convoyTypes';
 import { lifeSystem, LifeTelemetry, MultiplayerLifeSyncPayload } from './lifeSystem';
@@ -8907,12 +8908,44 @@ export class GameEngine {
     if (juggernautCombatManager.isActive) juggernautCombatManager.triggerClassAbility(slotIndex);
   }
 
+  public switchJuggernautShip(shipDefId: string, overrideClassId?: import('./juggernaut/juggernautClasses').SpaceshipClassId) {
+    if (juggernautCombatManager.isActive) juggernautCombatManager.switchPlayerShip(shipDefId, overrideClassId);
+  }
+
   public triggerJuggernautBarrelRoll(dir: -1 | 1 = 1) {
     if (juggernautCombatManager.isActive) juggernautCombatManager.triggerBarrelRoll(dir);
   }
 
   public triggerJuggernautEvade() {
     if (juggernautCombatManager.isActive) juggernautCombatManager.triggerEvade();
+  }
+
+  public triggerJuggernautManoeuvre(id: FlightManoeuvreId): boolean {
+    return juggernautCombatManager.isActive ? juggernautCombatManager.triggerManoeuvre(id) : false;
+  }
+
+  public triggerJuggernautBoostOverdrive(): boolean {
+    return juggernautCombatManager.isActive ? juggernautCombatManager.triggerBoostOverdrive() : false;
+  }
+
+  public setJuggernautBrake(braking: boolean) {
+    if (juggernautCombatManager.isActive) juggernautCombatManager.setBrakeState(braking);
+  }
+
+  public setJuggernautRollTouch(dir: -1 | 0 | 1) {
+    if (juggernautCombatManager.isActive) juggernautCombatManager.setRollTouchInput(dir);
+  }
+
+  public handleJuggernautMouseAim(deltaX: number, deltaY: number, sensitivity?: number) {
+    if (juggernautCombatManager.isActive) juggernautCombatManager.handleMouseAim(deltaX, deltaY, sensitivity);
+  }
+
+  public reloadJuggernautFlightSettings(settings?: FlightSettingsProfile) {
+    juggernautCombatManager.reloadFlightSettings(settings);
+  }
+
+  public releaseAllJuggernautInputs() {
+    juggernautCombatManager.releaseAllInputs();
   }
 
   public stopJuggernautCombat() {

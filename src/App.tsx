@@ -1154,7 +1154,7 @@ export default function App() {
       }
 
       // Camera Toggle / Whole Black Hole Panorama Shortcut (Key V)
-      if (e.code === 'KeyV' && appState === 'RACING') {
+      if (e.code === 'KeyV' && appState === 'RACING' && !isJuggernautCombatActive) {
         if (engineRef.current) {
           const m = engineRef.current.toggleWholeBlackHoleCamera();
           setCameraMode(m);
@@ -1163,7 +1163,14 @@ export default function App() {
 
       // Forward to Juggernaut Space Combat if active
       if (engineRef.current && isJuggernautCombatActive) {
-        engineRef.current.handleJuggernautKeyDown(e.code);
+        const tgt = e.target as HTMLElement | null;
+        const isTyping = tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.tagName === 'SELECT');
+        if (!isTyping) {
+          if (e.code === 'Space' || e.code === 'Tab' || e.code.startsWith('Arrow')) {
+            e.preventDefault();
+          }
+          engineRef.current.handleJuggernautKeyDown(e.code);
+        }
       }
 
       // Forward to Convoy Guardian if active
@@ -1212,7 +1219,22 @@ export default function App() {
       };
     };
 
+    const isInteractiveTarget = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false;
+      return Boolean(target.closest('button, input, textarea, select, [role="dialog"], a'));
+    };
+
     const handleMouseDown = (e: MouseEvent) => {
+      if (isJuggernautCombatActive && engineRef.current) {
+        if (isInteractiveTarget(e.target)) return;
+        if (e.button === 0) {
+          engineRef.current.handleJuggernautFire(true);
+        } else if (e.button === 2) {
+          isRightMouseDown.current = true;
+          engineRef.current.setJuggernautSecondaryFire(true);
+        }
+        return;
+      }
       if (e.button === 2) {
         isRightMouseDown.current = true;
         updateInputState();
@@ -1220,9 +1242,25 @@ export default function App() {
     };
 
     const handleMouseUp = (e: MouseEvent) => {
+      if (isJuggernautCombatActive && engineRef.current) {
+        if (e.button === 0) {
+          engineRef.current.handleJuggernautFire(false);
+        } else if (e.button === 2) {
+          isRightMouseDown.current = false;
+          engineRef.current.setJuggernautSecondaryFire(false);
+        }
+        return;
+      }
       if (e.button === 2) {
         isRightMouseDown.current = false;
         updateInputState();
+      }
+    };
+
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!isJuggernautCombatActive || !engineRef.current) return;
+      if (document.pointerLockElement || (e.buttons & 4) !== 0) {
+        engineRef.current.handleJuggernautMouseAim(e.movementX, e.movementY);
       }
     };
 
@@ -1235,6 +1273,7 @@ export default function App() {
     const handleBlur = () => {
       keysPressed.current = {};
       isRightMouseDown.current = false;
+      engineRef.current?.releaseAllJuggernautInputs();
       updateInputState();
     };
 
@@ -1242,6 +1281,7 @@ export default function App() {
     window.addEventListener('keyup', handleKeyUp);
     window.addEventListener('mousedown', handleMouseDown);
     window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('contextmenu', handleContextMenu);
     window.addEventListener('blur', handleBlur);
 
@@ -1250,6 +1290,7 @@ export default function App() {
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('mousedown', handleMouseDown);
       window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('contextmenu', handleContextMenu);
       window.removeEventListener('blur', handleBlur);
     };
@@ -2010,6 +2051,11 @@ export default function App() {
           onAutoLevel={() => engineRef.current?.triggerJuggernautAutoLevel()}
           onBarrelRoll={(dir) => engineRef.current?.triggerJuggernautBarrelRoll(dir)}
           onEvade={() => engineRef.current?.triggerJuggernautEvade()}
+          onManoeuvre={(id) => engineRef.current?.triggerJuggernautManoeuvre(id)}
+          onBoostOverdrive={() => engineRef.current?.triggerJuggernautBoostOverdrive()}
+          onBrakeChange={(braking) => engineRef.current?.setJuggernautBrake(braking)}
+          onRollTouchChange={(dir) => engineRef.current?.setJuggernautRollTouch(dir)}
+          onFlightSettingsChange={(next) => engineRef.current?.reloadJuggernautFlightSettings(next)}
           onToggleTargetLock={() => engineRef.current?.toggleJuggernautTargetLock()}
           onCycleTarget={() => engineRef.current?.cycleJuggernautTarget()}
           onTogglePause={() => engineRef.current?.setJuggernautPaused(!juggernautCombatTelemetry.isPaused)}
